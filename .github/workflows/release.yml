@@ -1,0 +1,61 @@
+name: Publish mod pack
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tagged mod
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Check the version and release notes
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$(jq -er .version mods/local_dialogue/mod.json)"
+          test -s "releases/$GITHUB_REF_NAME.md"
+
+      - name: Check out the game's official pack builder
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: homedevanon/home-equestria
+          ref: 6a0d1150209234f1c02cae9bc665e6bb0242b02c # 0.3.2-maredev
+          path: game-source
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /project.godot
+            /tools/modding/build_mod.gd
+            /tools/build/packs.gd
+            /world/modding/mod_loader.gd
+            /world/modding/bundled_mods.gd
+
+      - name: Get the tested Godot packing version
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output godot.zip https://github.com/godotengine/godot-builds/releases/download/4.5.2-stable/Godot_v4.5.2-stable_linux.x86_64.zip
+          echo '87f6e6be292929e363d15ed9052f277b2ba4e95ed994e1e099048097be2dfd03  godot.zip' | sha256sum --check
+          unzip -q godot.zip
+          chmod +x Godot_v4.5.2-stable_linux.x86_64
+
+      - name: Build the pack and verify its playtested checksum
+        run: |
+          set -euo pipefail
+          python3 tools/build_pack.py --game-source game-source --godot "$RUNNER_TEMP/Godot_v4.5.2-stable_linux.x86_64"
+          (cd dist && sha256sum --check ../releases/local_dialogue.pck.sha256)
+
+      - name: Publish the pack and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/local_dialogue.pck releases/local_dialogue.pck.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Local Dialogue ${GITHUB_REF_NAME#v}" \
+            --notes-file "releases/$GITHUB_REF_NAME.md"

@@ -1,0 +1,9 @@
+{
+	"id": "local_dialogue",
+	"name": "Local Dialogue",
+	"author": "ponywizard",
+	"version": "0.1.0",
+	"game_version": "0.3.2-maredev",
+	"description": "Retries dialogue that gives the player's words to a pony, keeps model markup out of speech, and gives Fluttershy and Twilight less scripted voice directions.",
+	"extends": ["res://mods/local_dialogue/tts.gd", "res://mods/local_dialogue/director.gd"]
+}
