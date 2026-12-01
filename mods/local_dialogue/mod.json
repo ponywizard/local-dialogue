@@ -4,6 +4,6 @@
 	"author": "ponywizard",
 	"version": "0.1.1",
 	"game_version": "0.3.2-maredev",
-	"description": "Retries dialogue that gives the player's words to a pony, keeps model markup out of speech, and gives Fluttershy and Twilight less scripted voice directions.",
-	"extends": ["res://mods/local_dialogue/tts.gd", "res://mods/local_dialogue/director.gd"]
+	"description": "Labels player speech in solo prompts, retries copied dialogue, keeps model markup out of speech, and gives Fluttershy and Twilight less scripted voice directions.",
+	"extends": ["res://mods/local_dialogue/llm.gd", "res://mods/local_dialogue/tts.gd", "res://mods/local_dialogue/director.gd"]
 }

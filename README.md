@@ -10,7 +10,7 @@ Open **Settings → Mods → Open mods folder** in Home: Equestria, copy `local_
 
 ## What changes in play
 
-- **Ponies answer in their own words.** When a pony copies the player's line as her own, the game asks for one fresh reply. In a group it retries the whole exchange before anyone speaks or acts. A second copy ends the turn. A pony can still quote the player, ask for clarification, or return a farewell.
+- **Ponies answer in their own words.** In solo conversation, the mod labels your latest words with `PLAYER:` so the model can tell who spoke. You still see your original words in the game and journal. If a pony copies your line anyway, the game asks for one fresh reply. In a group it retries the whole exchange before anyone speaks or acts. A second copy ends the turn. A pony can still quote you, ask for clarification, or return a farewell.
 - **Private notes stay out of the voice.** The mod catches model output such as an unfinished `<|brain|>` block after a spoken line, an extra closing brace after a thought, and literal newline escapes before a feeling tag. The game still handles valid actions and journal notes.
 - **Twilight and Fluttershy have fewer canned lines.** Their stock voice directions describe how they speak and react. Custom persona text from the player or another mod takes precedence.
 
