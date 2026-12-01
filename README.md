@@ -14,7 +14,7 @@ Open **Settings → Mods → Open mods folder** in Home: Equestria, copy `local_
 - **Private notes stay out of the voice.** The mod catches model output such as an unfinished `<|brain|>` block after a spoken line, an extra closing brace after a thought, and literal newline escapes before a feeling tag. The game still handles valid actions and journal notes.
 - **Twilight and Fluttershy have fewer canned lines.** Their stock voice directions describe how they speak and react. Custom persona text from the player or another mod takes precedence.
 
-Version 0.1.0 was checked in the stock Linux export, including save and reload, with Board Games and Ponyville Overhaul enabled and disabled. Dialogue checks replayed recorded Gemma replies. Live-model and VR playback feedback is welcome.
+Version 0.1.1 also catches long player statements repeated with a few word changes and player questions split into two questions. The dialogue checks replay recorded Gemma replies in the stock Linux export, including a group conversation with Lyra and Bon Bon. Save and reload checks cover switching the mod off and back on.
 
 ## Building and releasing
 
