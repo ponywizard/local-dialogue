@@ -3,11 +3,27 @@ extends "res://world/ai/conversation_director.gd"
 const ECHO := preload("res://mods/local_dialogue/player_echo.gd")
 const REPLY := preload("res://mods/local_dialogue/reply_text.gd")
 const JOURNAL := preload("res://world/ai/memory/story_memory.gd")
+const PROMPT_DIR := "res://mods/local_dialogue/personas/"
+const DIALECT_ANCHOR := "public background reveals no private thoughts or conversations."
+const DIALECT_GUARD := " Keep each speaker's own voice and dialect distinct; never let one pony's accent or dropped endings bleed into another speaker's lines."
 static var _journal_block := RegEx.create_from_string(JOURNAL.BRAIN_RE)
-const STOCK_PERSONAS := {
-	"fluttershy": "f5b82556dcf9e9460547a4f8115e42169b736299bd047ca5ffd5172c12205607",
-	"twilight_sparkle": "7725ab10caff4e1976b90ddec27a9dea96a6dadf0f259c35c12a0a1823a88667",
-}
+static var _manifest: Dictionary = {}
+
+static func _prompt_manifest() -> Dictionary:
+	if _manifest.is_empty():
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(PROMPT_DIR + "manifest.json"))
+		if parsed is Dictionary: _manifest = parsed
+	return _manifest
+
+func _load_system_base() -> String:
+	var text := super()
+	if FileAccess.file_exists(CONFIG.MOD_PROMPTS.path_join("system.md")): return text
+	var prefix := ADULT_POLICY_HINT if text.begins_with(ADULT_POLICY_HINT) else ""
+	var body := text.substr(prefix.length()).replace("\r", "")
+	var system_map: Dictionary = _prompt_manifest().get("system", {})
+	var replacement := str(system_map.get(body.sha256_text(), ""))
+	if replacement.is_empty(): return text
+	return prefix + FileAccess.get_file_as_string(PROMPT_DIR + replacement)
 
 func register_character(node: Node, profile_path: String) -> void:
 	super(node, profile_path)
@@ -19,16 +35,32 @@ func reload_config() -> String:
 	return result
 
 func _apply_personas() -> void:
-	for id: String in STOCK_PERSONAS:
-		if not characters.has(id): continue
+	var personas: Dictionary = _prompt_manifest().get("personas", {})
+	for id: String in characters:
+		if not personas.has(id): continue
 		var entry: Dictionary = characters[id]
-		if str(entry.prompt).sha256_text() != STOCK_PERSONAS[id]: continue
-		var filename := id + ".md"
-		if FileAccess.file_exists(CONFIG.MOD_PROMPTS.path_join(filename)): continue
-		entry.prompt = FileAccess.get_file_as_string("res://mods/local_dialogue/personas/" + filename)
+		var prompt_file := String(entry.get("profile", {}).get("prompt", "")).get_file()
+		if prompt_file.is_empty(): prompt_file = id + ".md"
+		if FileAccess.file_exists(CONFIG.MOD_PROMPTS.path_join(prompt_file)): continue
+		var hashes: Dictionary = personas[id]
+		var digest := str(entry.prompt).replace("\r", "").sha256_text()
+		var replacement := str(hashes.get(digest, ""))
+		if replacement.is_empty(): continue
+		entry.prompt = FileAccess.get_file_as_string(PROMPT_DIR + replacement)
+
+func _group_prompt() -> String:
+	var prompt := super()
+	if not group.ambient and not DIALECT_GUARD in prompt and DIALECT_ANCHOR in prompt:
+		prompt = prompt.replace(DIALECT_ANCHOR, DIALECT_ANCHOR + DIALECT_GUARD)
+	return prompt
 
 func clean_reply(text: String) -> String:
 	return super(REPLY.public_text(text))
+
+## Display, journal, lip-sync and history copy: strips synthesis-only vocal cues
+## like (giggles) while _pending_text keeps them for Breeze/MOSS TTS synthesis.
+func _strip_tag(text: String) -> String:
+	return REPLY.without_vocal_cues(super(text))
 
 ## The preview used by the echo check has no journal, action or playback side effects.
 ## Pass accepted notes to the game's journal with the public words for context.

@@ -17,6 +17,13 @@ static var _inline := RegEx.create_from_string(r"\[[^\]\r\n]*\](*SKIP)(*F)|(?<=[
 static var _line := RegEx.create_from_string("(?m)^[ \t]*" + SPEAKER + TAGS + "(?:" + FIELD + "|" + PIPE_FIELD + r")[^\n]*(?:\n|$)")
 static var _bare_feeling := RegEx.create_from_string(r"(?mi)^[ \t]*(?:friendship|romance)[ \t]*[:=]?[ \t]*[+-][0-9]+(?:\.[0-9]+)?[ \t]*(?=\[|\r?$)")
 static var _angle_control := RegEx.create_from_string(r"(?i)<[a-z][a-z0-9_ -]{0,40}\s*[:=][^<>\r\n]*(?:>|(?=\r?\n)|$)")
+const STAGE_CUE_RE := r"^(?:(?:[Ss]he|[Hh]e|[Tt]hey|[A-Z][a-z]+(?:[ -][A-Z][a-z]+){0,2})\s+)?(?i:smiles|smiled|grins|grinned|giggle|giggles|giggled|laughs|laughed|chuckles|nods|nodded|shakes|tilts|turns|steps|trots|walks|hops|bounces|flaps|waves|winks|blinks|sighs|sigh|gasps|snorts|blushes|leans|nuzzles|shrugs|stares|glances|looks|whispers|murmurs|clears|hums|hummed)\b"
+static var _giggle_tag := RegEx.create_from_string(r"(?i)\[\s*giggles?\s*\]")
+static var _star_spans := RegEx.create_from_string(r"(?s)(\*{1,3})([^*]+)\1")
+static var _paren_spans := RegEx.create_from_string(r"\(([^()\r\n]{1,120})\)")
+static var _stage_cue := RegEx.create_from_string(STAGE_CUE_RE)
+static var _vocal_punct := RegEx.create_from_string(r"[ \t]*\(giggles\)(?=[.!?,;:])")
+static var _multi_space := RegEx.create_from_string(r"[ \t]{2,}")
 
 ## A reply string can contain escaped line breaks, stray closers or a nested
 ## metadata object. Braces and escapes in a serialized game envelope belong to JSON.
@@ -57,7 +64,78 @@ static func public_normalized(text: String) -> String:
 	text = STOCK.without_private_notes(text)
 	text = _line.sub(text, "", true)
 	text = _bare_feeling.sub(text, "", true)
-	return _angle_control.sub(text, "", true).strip_edges()
+	text = _angle_control.sub(text, "", true)
+	return clean_stage_directions(text).strip_edges()
+
+static func clean_stage_directions(text: String) -> String:
+	if "[" in text:
+		var out := ""
+		var cursor := 0
+		for span: RegExMatch in _giggle_tag.search_all(text):
+			out += text.substr(cursor, span.get_start() - cursor)
+			var tail := text.substr(span.get_end())
+			var next_punct := not tail.is_empty() and tail[0] in [".", "!", "?", ",", ";", ":"]
+			out += " (giggles)" if next_punct else " (giggles) "
+			cursor = span.get_end()
+		if cursor > 0:
+			text = out + text.substr(cursor)
+	if "*" in text:
+		var out := ""
+		var cursor := 0
+		for span: RegExMatch in _star_spans.search_all(text):
+			out += text.substr(cursor, span.get_start() - cursor)
+			var words := span.get_string(2)
+			var before := text.left(span.get_start()).strip_edges()
+			var separator := text[span.get_start() - 1] if span.get_start() > 0 else ""
+			var last := before[-1] if not before.is_empty() else ""
+			var inline_word := separator in [" ", "\t"] and not last.is_empty() and (last.is_valid_int() or last.to_lower() != last.to_upper())
+			if span.get_string(1).length() == 1 and not inline_word and _stage_cue.search(words.strip_edges()) != null:
+				if words.strip_edges().to_lower() in ["giggle", "giggles"]:
+					var tail := text.substr(span.get_end())
+					var next_punct := not tail.is_empty() and tail[0] in [".", "!", "?", ",", ";", ":"]
+					out += " (giggles)" if next_punct else " (giggles) "
+				else:
+					out = _drop_cue_space(out, text.substr(span.get_end()))
+			else:
+				out += words
+			cursor = span.get_end()
+		if cursor > 0:
+			text = out + text.substr(cursor)
+	if "(" in text and ")" in text:
+		var out := ""
+		var cursor := 0
+		for span: RegExMatch in _paren_spans.search_all(text):
+			out += text.substr(cursor, span.get_start() - cursor)
+			var words := span.get_string(1).strip_edges()
+			if _stage_cue.search(words) != null:
+				if words.to_lower() in ["giggle", "giggles"]:
+					var tail := text.substr(span.get_end())
+					var next_punct := not tail.is_empty() and tail[0] in [".", "!", "?", ",", ";", ":"]
+					out += " (giggles)" if next_punct else " (giggles) "
+				else:
+					out = _drop_cue_space(out, text.substr(span.get_end()))
+			else:
+				out += span.get_string(0)
+			cursor = span.get_end()
+		if cursor > 0:
+			text = out + text.substr(cursor)
+	return _multi_space.sub(text, " ", true)
+
+static func _drop_cue_space(out: String, tail: String) -> String:
+	var trimmed_tail := tail.lstrip(" \t")
+	if not trimmed_tail.is_empty() and trimmed_tail[0] in [".", "!", "?", ",", ";", ":"]:
+		return out.rstrip(" \t")
+	if out.is_empty() or out.ends_with("\n") or out.ends_with(" ") or out.ends_with("\t"):
+		return out
+	return out + " "
+
+## Remove synthesis-only vocal cues like (giggles) for subtitles, journal, history,
+## lip-sync, and TTS backends that would read them aloud literally.
+static func without_vocal_cues(text: String) -> String:
+	if not "(giggles)" in text: return text
+	var out := _vocal_punct.sub(text, "", true).replace("(giggles)", " ")
+	out = _multi_space.sub(out, " ", true)
+	return out.strip_edges()
 
 static func is_envelope(text: String) -> bool:
 	var start := text.strip_edges()

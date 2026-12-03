@@ -1,6 +1,6 @@
 # Local Dialogue
 
-A dialogue mod for **Home: Equestria 0.3.2-maredev**, developed from local Gemma playtests. It works with the game's ordinary solo and group dialogue and uses your existing AI and voice settings.
+A dialogue quality mod for **Home: Equestria 0.3.2-maredev**. Originally developed while testing local models (Gemma), it works with **both cloud LLM providers** (OpenAI, OpenRouter, Claude, Gemini, etc.) **and local models**, using whatever AI and TTS setup you already have configured. No separate model, voice server, or external dependency is required.
 
 **[Download the latest pack](https://github.com/ponywizard/local-dialogue/releases/latest/download/local_dialogue.pck)** · [Release notes](https://github.com/ponywizard/local-dialogue/releases)
 
@@ -8,13 +8,15 @@ A dialogue mod for **Home: Equestria 0.3.2-maredev**, developed from local Gemma
 
 Open **Settings → Mods → Open mods folder** in Home: Equestria, copy `local_dialogue.pck` into that folder, and restart the game. To remove it, switch **Local Dialogue** off in Settings → Mods and restart. When updating, replace the previous pack and restart.
 
+The mod extends the active conversation director, dialogue client, and TTS client cleanly without overwriting game files or save data, and remains compatible with bundled mods such as **Ponyville Overhaul** and **Board Games**.
+
 ## What changes in play
 
-- **Ponies answer in their own words.** In solo conversation, the mod labels your latest words with `PLAYER:` so the model can tell who spoke. You still see your original words in the game and journal. If a pony copies your line anyway, the game asks for one fresh reply. In a group it retries the whole exchange before anyone speaks or acts. A second copy ends the turn. A pony can still quote you, ask for clarification, or return a farewell.
-- **Private notes stay out of the voice.** The mod catches model output such as an unfinished `<|brain|>` block after a spoken line, an extra closing brace after a thought, and literal newline escapes before a feeling tag. The game still handles valid actions and journal notes.
-- **Twilight and Fluttershy have fewer canned lines.** Their stock voice directions describe how they speak and react. Custom persona text from the player or another mod takes precedence.
-
-Version 0.1.1 also catches long player statements repeated with a few word changes and player questions split into two questions. The dialogue checks replay recorded Gemma replies in the stock Linux export, including a group conversation with Lyra and Bon Bon. Save and reload checks cover switching the mod off and back on.
+- **Audited system prompt and full-cast personas (139 characters).** Tightens `system.md` and cleans up all core, princess, and 129 background pony personas — removing stock catchphrase priming, meta-references, off-era canon leaks, prior-acquaintance assumptions, and stage-direction cues that encourage repetitive or theatrical replies. Custom persona edits (from the in-game prompt editor or another mod) always take precedence; when Ponyville Overhaul is enabled, Overhaul-specific character traits (Amethyst Star, Cherry Berry) are preserved.
+- **Clearer speaker attribution and echo prevention.** Labels your latest words with `PLAYER:` in both solo and addressed group prompts (while leaving your on-screen text and journal unchanged) so models do not confuse who spoke. If a pony still copies or closely paraphrases your line back at you, the mod retries once before anything is spoken, logged, or executed; in a group it regenerates the whole exchange. Brief quotations, clarifications, perspective shifts, and farewells still pass.
+- **Group dialect-bleed guard.** Reminds multi-pony exchanges to keep each speaker's own voice and dialect distinct so one pony's accent or dropped endings do not bleed into other ponies' lines.
+- **Cleaner speech and stage-direction filtering.** Keeps leaked model markup (`<|brain|>`, unfinished thoughts, stray braces, literal newline escapes, wrapper tags) and recognizable `*action*` / `(parenthetical)` stage directions out of spoken dialogue and TTS while preserving ordinary emphasis, parenthetical asides, valid action tags, and journal notes.
+- **Synthesis-only `(giggles)` for Breeze/MOSS TTS.** Maps `[giggle]` / `[giggles]` and `*giggle*` / `*giggles*` to `(giggles)` for Breeze and MOSS TTS backends so laughs render audibly in speech, while stripping `(giggles)` from on-screen subtitles, journal entries, lip-sync text, saved conversation history (preventing giggle snowballing across turns), and non-Breeze/MOSS TTS backends (OpenAI, Ponese).
 
 ## Building and releasing
 
@@ -25,6 +27,6 @@ python3 tools/build_pack.py --game-source ../home-equestria --godot godot
 (cd dist && sha256sum -c ../releases/local_dialogue.pck.sha256)
 ```
 
-For a new version, update the mod manifest, build and playtest the pack, record its SHA-256 and add release notes under the matching tag name. Commit these changes and push a tag such as `v0.1.1`. The release workflow rebuilds that tag, compares its bytes with the tested checksum, and attaches the pack and checksum to a GitHub Release.
+For a new version, update the mod manifest, build and test the pack, record its SHA-256 and add release notes under the matching tag name. Commit these changes and push a tag such as `v0.2.0`. The release workflow rebuilds that tag, compares its bytes with the tested checksum, and attaches the pack and checksum to a GitHub Release.
 
 Based on the dialogue system and character personas from [Home: Equestria](https://github.com/homedevanon/home-equestria). Mod maintained by [ponywizard](https://github.com/ponywizard).
