@@ -1,6 +1,6 @@
 # Local Dialogue
 
-A dialogue quality mod for **Home: Equestria 0.3.2-maredev**. Originally developed while testing local models (Gemma), it works with **both cloud LLM providers** (OpenAI, OpenRouter, Claude, Gemini, etc.) **and local models**, using whatever AI and TTS setup you already have configured. No separate model, voice server, or external dependency is required.
+A dialogue quality mod for **Home: Equestria**, tested on the 0.3.2, 0.3.3.3 and 0.3.3.5 maredev Linux exports. Originally developed while testing local models (Gemma), it works with **both cloud LLM providers** (OpenAI, OpenRouter, Claude, Gemini, etc.) **and local models**, using whatever AI and TTS setup you already have configured. No separate model, voice server, or external dependency is required.
 
 **[Download the latest pack](https://github.com/ponywizard/local-dialogue/releases/latest/download/local_dialogue.pck)** · [Release notes](https://github.com/ponywizard/local-dialogue/releases)
 
@@ -12,10 +12,11 @@ The mod extends the active conversation director, dialogue client, and TTS clien
 
 ## What changes in play
 
+- **Lean v2 character cards.** Sixteen characters now have shorter descriptions of how they speak. Big McIntosh gets a slow country drawl, Luna gets a formal cadence, and Zecora gets short rhyming couplets. The cards keep each character's relevant household and first-meeting details. [Full cast list for this update](releases/v0.3.0.md)
 - **Audited system prompt and full-cast personas (139 characters).** Tightens `system.md` and cleans up all core, princess, and 129 background pony personas — removing stock catchphrase priming, meta-references, off-era canon leaks, prior-acquaintance assumptions, and stage-direction cues that encourage repetitive or theatrical replies. Custom persona edits (from the in-game prompt editor or another mod) always take precedence; when Ponyville Overhaul is enabled, Overhaul-specific character traits (Amethyst Star, Cherry Berry) are preserved.
 - **Clearer speaker attribution and echo prevention.** Labels your latest words with `PLAYER:` in both solo and addressed group prompts (while leaving your on-screen text and journal unchanged) so models do not confuse who spoke. If a pony still copies or closely paraphrases your line back at you, the mod retries once before anything is spoken, logged, or executed; in a group it regenerates the whole exchange. Brief quotations, clarifications, perspective shifts, and farewells still pass.
 - **Group dialect-bleed guard.** Reminds multi-pony exchanges to keep each speaker's own voice and dialect distinct so one pony's accent or dropped endings do not bleed into other ponies' lines.
-- **Cleaner speech and stage-direction filtering.** Keeps leaked model markup (`<|brain|>`, unfinished thoughts, stray braces, literal newline escapes, wrapper tags) and recognizable `*action*` / `(parenthetical)` stage directions out of spoken dialogue and TTS while preserving ordinary emphasis, parenthetical asides, valid action tags, and journal notes.
+- **Cleaner speech and stage-direction filtering.** Removes leaked model markup, including HTML line breaks, and recognizable stage directions such as `(glancing at Cherry Berry)` before display or speech. Ordinary emphasis, spoken asides, group speaker labels, valid action tags and journal notes are preserved.
 - **Synthesis-only `(giggles)` for Breeze/MOSS TTS.** Maps `[giggle]` / `[giggles]` and `*giggle*` / `*giggles*` to `(giggles)` for Breeze and MOSS TTS backends so laughs render audibly in speech, while stripping `(giggles)` from on-screen subtitles, journal entries, lip-sync text, saved conversation history (preventing giggle snowballing across turns), and non-Breeze/MOSS TTS backends (OpenAI, Ponese).
 
 ## Building and releasing

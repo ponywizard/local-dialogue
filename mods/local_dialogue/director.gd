@@ -67,7 +67,7 @@ func _strip_tag(text: String) -> String:
 func take_story_notes(text: String, group_reply: bool) -> String:
 	if text.length() > (16000 if group_reply else 8192): return text
 	if REPLY.is_envelope(text): return REPLY.clean_envelope(text)
-	var normalized := REPLY.normalized(text)
+	var normalized := REPLY.normalized(text, group.members if group_reply else [])
 	var visible := REPLY.public_normalized(normalized)
 	var note := _journal_block.search(normalized)
 	if note != null: visible += "\n" + note.get_string()
@@ -96,7 +96,7 @@ func _on_group_reply(text: String, error: String, turn: int) -> void:
 
 func _draft_copies(text: String, exchange: bool) -> bool:
 	if text.is_empty() or text.length() > (16000 if exchange else 8192): return false
-	var visible := REPLY.clean_envelope(text) if REPLY.is_envelope(text) else REPLY.public_text(text)
+	var visible := REPLY.clean_envelope(text) if REPLY.is_envelope(text) else REPLY.public_text(text, group.members if exchange else [])
 	# Most replies share few words with the cue. Avoid collecting action contexts
 	# and decoding a second time unless a copy could survive speech cleanup.
 	if not REPLY.is_envelope(text) and not ECHO.could_overlap(visible, _player_text): return false

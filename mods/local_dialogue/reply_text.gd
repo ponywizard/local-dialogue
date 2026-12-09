@@ -13,6 +13,10 @@ static var _pipe_field := RegEx.create_from_string(PIPE_FIELD)
 static var _reasoning := RegEx.create_from_string(r"(?i)[<\[](/?)(?:analysis|reasoning|thinking|think)[>\]]")
 static var _pipe_pair := RegEx.create_from_string(r"(?is)<\|(want|elsewhere|next|done)\|>.*?(?:<\|/|</\|)\1\|>")
 static var _wrapper := RegEx.create_from_string(r"(?i)</?text>|</?\|/?text\|>")
+static var _html_break := RegEx.create_from_string(r"(?i)[ \t]*(?:<\s*/?\s*br(?:\s+[^<>\r\n]*)?\s*/?\s*>[ \t]*)+")
+# Speaker labels and private fields have meaning at the beginning of a line.
+static var _private_start := RegEx.create_from_string("^" + SPEAKER + TAGS + "(?:" + FIELD + "|" + PIPE_FIELD + r"|(?i:friendship|romance)[ \t]*[:=]?[ \t]*[+-]\d)")
+static var _speaker_start := RegEx.create_from_string(r"^(?:- *)?" + TAGS + r"\*{0,2}([A-Za-z][A-Za-z0-9_' -]*)\*{0,2}[ \t]*:")
 static var _inline := RegEx.create_from_string(r"\[[^\]\r\n]*\](*SKIP)(*F)|(?<=[.!?])[ \t]*(?=" + TAGS + FIELD + r")|(?<=\S)[ \t]*(?=" + PIPE_FIELD + ")")
 static var _line := RegEx.create_from_string("(?m)^[ \t]*" + SPEAKER + TAGS + "(?:" + FIELD + "|" + PIPE_FIELD + r")[^\n]*(?:\n|$)")
 static var _bare_feeling := RegEx.create_from_string(r"(?mi)^[ \t]*(?:friendship|romance)[ \t]*[:=]?[ \t]*[+-][0-9]+(?:\.[0-9]+)?[ \t]*(?=\[|\r?$)")
@@ -22,12 +26,16 @@ static var _giggle_tag := RegEx.create_from_string(r"(?i)\[\s*giggles?\s*\]")
 static var _star_spans := RegEx.create_from_string(r"(?s)(\*{1,3})([^*]+)\1")
 static var _paren_spans := RegEx.create_from_string(r"\(([^()\r\n]{1,120})\)")
 static var _stage_cue := RegEx.create_from_string(STAGE_CUE_RE)
+static var _parenthetical_gesture := RegEx.create_from_string(
+	r"(?i)^(?:glancing|grinning|smirking|winking|shrugging|leaning\s+in"
+	+ r"|rolling\s+(?:(?:her|his|their)\s+)?eyes|tilting\s+(?:(?:her|his|their)\s+)?head"
+	+ r"|waving\s+(?:(?:a|her|his|their)\s+)?hoof|raising\s+(?:(?:an|her|his|their)\s+)?eyebrow)\b")
 static var _vocal_punct := RegEx.create_from_string(r"[ \t]*\(giggles\)(?=[.!?,;:])")
 static var _multi_space := RegEx.create_from_string(r"[ \t]{2,}")
 
 ## A reply string can contain escaped line breaks, stray closers or a nested
 ## metadata object. Braces and escapes in a serialized game envelope belong to JSON.
-static func normalized(text: String) -> String:
+static func normalized(text: String, speakers: Array = []) -> String:
 	if "\\" in text: text = _newline.sub(text, "\n", true)
 	if "{" in text or "}" in text:
 		var out := ""
@@ -51,13 +59,29 @@ static func normalized(text: String) -> String:
 	for match_value: RegExMatch in _journal_tag.search_all(text):
 		text = text.replace(match_value.get_string(), match_value.get_string().to_lower())
 	text = _wrapper.sub(_pipe_pair.sub(text, " ", true), " ", true)
+	text = _strip_html_breaks(text, speakers)
 	text = _inline.sub(text, "\n", true)
 	# Drop private field values before truncating at an unknown role boundary.
 	text = _pipe_field.sub(text, "NEXT:", true)
 	return text.get_slice("<|", 0).strip_edges()
 
-static func public_text(text: String) -> String:
-	return public_normalized(normalized(text))
+static func _strip_html_breaks(text: String, speakers: Array) -> String:
+	if not "<" in text: return text
+	var out := ""
+	var cursor := 0
+	for span: RegExMatch in _html_break.search_all(text):
+		out += text.substr(cursor, span.get_start() - cursor)
+		var tail := text.substr(span.get_end())
+		var at_break := out.is_empty() or out.ends_with("\n") or out.ends_with("\r") or tail.is_empty() or tail[0] in ["\n", "\r", ".", "!", "?", ",", ";", ":"]
+		if not at_break:
+			var label := _speaker_start.search(tail) if not speakers.is_empty() else null
+			var new_beat := label != null and label.get_string(1).strip_edges().to_lower().replace(" ", "_") in speakers
+			out += "\n" if new_beat or _private_start.search(tail) != null else " "
+		cursor = span.get_end()
+	return out + text.substr(cursor) if cursor > 0 else text
+
+static func public_text(text: String, speakers: Array = []) -> String:
+	return public_normalized(normalized(text, speakers))
 
 static func public_normalized(text: String) -> String:
 	# Strip blocks first so their orphan closer still delimits the end of private text.
@@ -107,7 +131,7 @@ static func clean_stage_directions(text: String) -> String:
 		for span: RegExMatch in _paren_spans.search_all(text):
 			out += text.substr(cursor, span.get_start() - cursor)
 			var words := span.get_string(1).strip_edges()
-			if _stage_cue.search(words) != null:
+			if _stage_cue.search(words) != null or _parenthetical_gesture.search(words) != null:
 				if words.to_lower() in ["giggle", "giggles"]:
 					var tail := text.substr(span.get_end())
 					var next_punct := not tail.is_empty() and tail[0] in [".", "!", "?", ",", ";", ":"]
