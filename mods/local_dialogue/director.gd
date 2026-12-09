@@ -2,12 +2,22 @@ extends "res://world/ai/conversation_director.gd"
 
 const ECHO := preload("res://mods/local_dialogue/player_echo.gd")
 const REPLY := preload("res://mods/local_dialogue/reply_text.gd")
+const FOLLOW_STOP := preload("res://mods/local_dialogue/follow_stop.gd")
 const JOURNAL := preload("res://world/ai/memory/story_memory.gd")
 const PROMPT_DIR := "res://mods/local_dialogue/personas/"
 const DIALECT_ANCHOR := "public background reveals no private thoughts or conversations."
 const DIALECT_GUARD := " Keep each speaker's own voice and dialect distinct; never let one pony's accent or dropped endings bleed into another speaker's lines."
 static var _journal_block := RegEx.create_from_string(JOURNAL.BRAIN_RE)
 static var _manifest: Dictionary = {}
+
+static func _native_stop_guard() -> bool:
+	# A mod extension takes over the intent script path. Godot reports a
+	# script's static methods on the declaring script in that chain.
+	var script: Script = INTENT
+	while script != null:
+		if script.has_method("group_stop_repair_reason"): return true
+		script = script.get_base_script()
+	return false
 
 static func _prompt_manifest() -> Dictionary:
 	if _manifest.is_empty():
@@ -76,8 +86,7 @@ func take_story_notes(text: String, group_reply: bool) -> String:
 func _on_reply(text: String, error: String, turn_id := -1) -> void:
 	if state == "thinking" and turn_id in [-1, _turn_id] and not _player_text.is_empty() and _listener_available():
 		var draft := SENTENCES.complete_part(text) if error == LLM.OUTPUT_LIMIT_ERROR else text
-		if (error.is_empty() or error == LLM.OUTPUT_LIMIT_ERROR) and _draft_copies(draft, false):
-			_retry_echo(false)
+		if (error.is_empty() or error == LLM.OUTPUT_LIMIT_ERROR) and _reject_draft(draft, false):
 			return
 	super(text, error, turn_id)
 
@@ -89,28 +98,66 @@ func _on_group_reply(text: String, error: String, turn: int) -> void:
 			draft = GROUP_TURNS.complete_lines(text, group.members) if _repair_turn == turn else ""
 		elif not error.is_empty() and str(llm.get("last_outcome")) in ["refusal", "transient"]:
 			draft = ""
-		if not draft.is_empty() and _listener_available() and _group_turn_valid() and _draft_copies(draft, true):
-			_retry_echo(true)
+		if not draft.is_empty() and _listener_available() and _group_turn_valid() and _reject_draft(draft, true):
 			return
 	super(text, error, turn)
 
-func _draft_copies(text: String, exchange: bool) -> bool:
+## Decode once, before the stock director can write notes or stage any actions.
+func _reject_draft(text: String, exchange: bool) -> bool:
 	if text.is_empty() or text.length() > (16000 if exchange else 8192): return false
-	var visible := REPLY.clean_envelope(text) if REPLY.is_envelope(text) else REPLY.public_text(text, group.members if exchange else [])
-	# Most replies share few words with the cue. Avoid collecting action contexts
-	# and decoding a second time unless a copy could survive speech cleanup.
-	if not REPLY.is_envelope(text) and not ECHO.could_overlap(visible, _player_text): return false
-	var contexts := {}
-	var beats: Array = []
+	var envelope := REPLY.is_envelope(text)
+	var visible := REPLY.clean_envelope(text) if envelope else REPLY.public_text(text, group.members if exchange else [])
+	var check_echo := envelope or ECHO.could_overlap(visible, _player_text)
+	var members: Array = group.members if exchange else [_current]
+	var following := {}
+	# Overhaul's context-aware director already owns this check.
+	if not _native_stop_guard():
+		for id: String in members:
+			var command := FOLLOW_STOP.follow_id(actions, id)
+			if not command.is_empty(): following[id] = command
+	if not check_echo and following.is_empty(): return false
+	var beats := _preview_beats(visible, exchange)
+	if check_echo and _beats_copy(beats):
+		_retry_dialogue(exchange, ECHO.PLAYER_ECHO_REPAIR, "player_echo_repair", ECHO.PLAYER_ECHO_NOTICE)
+		return true
+	if following.is_empty() or beats.is_empty(): return false
+	var addressed := FOLLOW_STOP.addressed(_player_text, members, characters)
+	var proposed := {}
+	for beat: Dictionary in beats:
+		var id: String = beat.speaker_id
+		if not proposed.has(id): proposed[id] = []
+		proposed[id].append_array(beat.actions)
+	var missing: Array[String] = []
+	for beat: Dictionary in beats:
+		var id: String = beat.speaker_id
+		if not following.has(id) or id in missing or FOLLOW_STOP.stops(proposed[id], following[id]): continue
+		var words := FOLLOW_STOP.plain(FILTERS.without_refusals(beat.speech))
+		if FOLLOW_STOP.promises(words) or (id in addressed and FOLLOW_STOP.agrees(words)): missing.append(id)
+	if missing.is_empty(): return false
+	var reason := "The following speakers agreed to wait while still following the player: %s. For each, include one available stop action such as [stay] or [cancel], or have her clarify or decline in her own voice. Keep the other speakers' lines and actions consistent with the player's request." % ", ".join(missing)
+	var public_beats := []
+	for beat: Dictionary in beats:
+		public_beats.append({"speaker":beat.speaker_id, "listener":beat.get("listener_id", "player"),
+			"speech":beat.speech, "proposed_actions":beat.actions})
+	var guidance := reason + "\nPrevious draft (proposals only): " + JSON.stringify(public_beats)
+	var event := {"guard":"stop_stay", "turn":_turn_id, "speaker":_current,
+		"speakers":missing, "exchange":exchange, "reason":reason}
+	event.outcome = _retry_dialogue(exchange, guidance, "stop_stay_repair", "The reply did not match the pony's movement. Please try again.")
+	print("[ai-repair] " + JSON.stringify(event))
+	return true
+
+func _preview_beats(visible: String, exchange: bool) -> Array:
 	if exchange:
+		var contexts := {}
 		for id: String in group.members:
 			contexts[id] = actions.context(id, _action_targets(id))
 		var decoded: Dictionary = group.decode(visible, _turn_id, contexts, true)
-		if not decoded.has("fallback"): beats = decoded.get("beats", [])
-		else: exchange = false
-	if not exchange:
-		var decoded := ACTION_SCHEMA.decode(visible, _current, _turn_id, actions.context(_current, _action_targets(_current)), true)
-		beats = [{"speaker_id": _current, "speech": decoded.get("speech", "")}]
+		if not decoded.has("fallback"): return decoded.get("beats", [])
+	var solo := ACTION_SCHEMA.decode(visible, _current, _turn_id, actions.context(_current, _action_targets(_current)), true)
+	if solo.has("error"): return []
+	return [{"speaker_id":_current, "speech":solo.speech, "actions":solo.actions}]
+
+func _beats_copy(beats: Array) -> bool:
 	var recent := {}
 	for beat: Dictionary in beats:
 		var id: String = beat.speaker_id
@@ -128,17 +175,34 @@ func _draft_copies(text: String, exchange: bool) -> bool:
 		if ECHO.copies_player(speech_line, _player_text, original): return true
 	return false
 
-func _retry_echo(exchange: bool) -> void:
-	if _repair_turn != _turn_id:
-		_repair_turn = _turn_id
-		_next_purpose = "player_echo_repair"
-		var prompt := _group_prompt() if exchange else system_prompt(_current)
-		prompt += "\n" + ECHO.PLAYER_ECHO_REPAIR
-		if exchange: prompt += " Write the complete exchange again."
-		var messages: Array = [] if exchange else characters[_current].history.duplicate(true)
-		if messages.is_empty() or messages[-1].role != "user" or not str(messages[-1].content).ends_with(_player_text):
-			messages.append({"role": "user", "content": _player_text})
-		if exchange:
-			if _complete_group(prompt, messages, _on_group_reply.bind(_turn_id)): return
-		elif _complete_solo(prompt, messages, _on_reply.bind(_turn_id)): return
-	_fail(ECHO.PLAYER_ECHO_NOTICE)
+func _retry_dialogue(exchange: bool, reason: String, purpose: String, notice: String) -> String:
+	if _repair_turn == _turn_id:
+		_fail(notice)
+		return "retry_exhausted"
+	_repair_turn = _turn_id
+	_next_purpose = purpose
+	var prompt := _group_prompt() if exchange else system_prompt(_current)
+	prompt += "\n" + reason
+	if exchange:
+		prompt += " Write the complete exchange again."
+		if not _address_hint.is_empty(): prompt += "\n" + _address_hint
+	var messages: Array = [] if exchange else characters[_current].history.duplicate(true)
+	if messages.is_empty() or messages[-1].role != "user" or not str(messages[-1].content).ends_with(_player_text):
+		messages.append({"role": "user", "content": _player_text})
+	if exchange:
+		if _complete_group(prompt, messages, _on_group_reply.bind(_turn_id)): return "requested"
+	elif _complete_solo(prompt, messages, _on_reply.bind(_turn_id)): return "requested"
+	_fail(notice)
+	return "unavailable"
+
+
+## Stock wait-here repairs normally accept only [stay]. A valid cancellation
+## or rest action also replaces follow. Other physical requests keep stock rules.
+static func tag_request(request: String) -> Array:
+	var row := super(request)
+	if row.is_empty() or row[0] != "wait here": return row
+	if not FOLLOW_STOP.requested(request): return []
+	var tags: Array = row[2].duplicate()
+	for tag: String in FOLLOW_STOP.STOP_ACTIONS + ["cancel"]:
+		if tag not in tags: tags.append(tag)
+	return [row[0], row[1], tags]
