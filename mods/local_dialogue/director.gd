@@ -1,5 +1,6 @@
 extends "res://world/ai/conversation_director.gd"
 
+const WALK_RESOLVER := preload("res://mods/local_dialogue/follow_resolver.gd")
 const ECHO := preload("res://mods/local_dialogue/player_echo.gd")
 const REPLY := preload("res://mods/local_dialogue/reply_text.gd")
 const FOLLOW_STOP := preload("res://mods/local_dialogue/follow_stop.gd")
@@ -88,7 +89,38 @@ func _on_reply(text: String, error: String, turn_id := -1) -> void:
 		var draft := SENTENCES.complete_part(text) if error == LLM.OUTPUT_LIMIT_ERROR else text
 		if (error.is_empty() or error == LLM.OUTPUT_LIMIT_ERROR) and _reject_draft(draft, false):
 			return
+	# The stock static intent check has no actor argument. Bind only while
+	# this turn is being decoded, never while waiting for a provider or TTS.
+	var previous := WALK_RESOLVER.solo
+	WALK_RESOLVER.solo = Callable()
+	if error.is_empty() and state == "thinking" and turn_id in [-1, _turn_id] and not _player_text.is_empty() \
+			and _listener_id == "player" and not group.active() and not _proactive_turn and _authored_active.is_empty():
+		WALK_RESOLVER.solo = _resolve_walk.bind(_current, _turn_id)
 	super(text, error, turn_id)
+	WALK_RESOLVER.solo = previous
+
+
+func _resolve_walk(request: String, speech: String, proposed: Array, actor: String, turn: int) -> bool:
+	if actor != _current or turn != _turn_id or state != "thinking" or request != _player_text: return false
+	WALK_RESOLVER.solo = Callable()
+	var following := not FOLLOW_STOP.follow_id(actions, actor).is_empty()
+	var words := _strip_tag(FACE_TAGS.parse(speech).speech)
+	var plan := WALK_RESOLVER.decision(request, words, proposed, following)
+	if plan.is_empty(): return false
+	var context: Dictionary = actions.context(actor, _action_targets(actor))
+	if WALK_RESOLVER.mentions_goal(request + " " + words, proposed, context): return false
+	if plan == "follow":
+		var executor: Node = actions.executors.get(actor)
+		if not is_instance_valid(executor) or not executor.movement.is_empty(): return false
+		# A completed lead leaves the navigator parked here while the player
+		# is nearby. This is idle, even when chatting at the last destination.
+		if not is_instance_valid(executor.navigator) or executor.navigator.command_owner not in ["", "rest_after_command"]: return false
+	var before := proposed.size()
+	if not WALK_RESOLVER.apply(plan, proposed, turn, context): return false
+	if plan == "follow" or before != proposed.size():
+		print("[local_dialogue] turn ", turn, " ", actor, " ", "proposed follow player" if plan == "follow" else "preserved existing follow")
+	return true
+
 
 func _on_group_reply(text: String, error: String, turn: int) -> void:
 	if state == "thinking" and turn == _turn_id and group.active() and not group.ambient and not _player_text.is_empty():

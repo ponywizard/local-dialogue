@@ -1,5 +1,5 @@
 extends SceneTree
-## Run only in a new disposable profile. All dialogue is synthetic.
+## Run only in a new disposable profile. Includes adapted follow and escort scenarios.
 var failures := 0
 var count := 0
 var enabled := true
@@ -24,12 +24,14 @@ func run() -> void:
 	d.config = d.CONFIG.load_config([])
 	check(d.has_method("_apply_personas") == enabled, "director chain")
 	var api: Node = mods.find_child("ChainTracker", true, false).get_parent().ai
+	check(not d.INTENT.missing("Follow me.", "Sure!", []).is_empty(), "unscoped stock travel guard")
 	check_budgets(d, api)
 	check_routes(d)
 	if enabled:
 		check_cards(d)
 		check_text(d)
 		check_repair()
+		check_walk()
 	d.free()
 	print("LOCAL_TEST enabled=", enabled, " checks=", count, " failures=", failures)
 	quit(1 if failures else 0)
@@ -190,4 +192,169 @@ func _fail(_why: String) -> void: rejected += 1
 	check(not d._reject_draft("Yes, I'll wait here. [stay]", false), "stay proposed")
 	check(d._reject_draft("Yes, I'll wait here.", false) and d._next_purpose == "stop_stay_repair", "missing stay")
 	check(actor.movement.type == "follow" and d.characters.maud_pie.history.is_empty(), "preview has no action or history side effects")
+	d.free()
+
+
+class WalkActions extends Node:
+	var executors := {}
+	var allowed := true
+	var player := true
+	func context(_id: String, _targets: Dictionary) -> Dictionary:
+		var caps := ["lead", "go_to", "look_at", "stand", "stay", "cancel", "sit"]
+		if allowed: caps.append("follow")
+		return {"capabilities":caps, "targets":{"player":{}} if player else {},
+			"locations":["landmark:horseville_market","landmark:burger_joint_01"],
+			"place_labels":{"landmark:horseville_market":"Market","landmark:burger_joint_01":"Hayburger"}}
+
+
+class Hud extends Node:
+	var detail := ""
+	func set_state(_s: String, _d: String) -> void: pass
+
+
+func check_walk() -> void:
+	# The real director, decoder, travel guard and speech staging run synchronously.
+	# Intercept outbound providers, stop before playback and never dispatch to a world.
+	var fixture := GDScript.new()
+	fixture.source_code = """
+extends "res://world/ai/conversation_director.gd"
+var attempts := 0
+var rejected := 0
+func _action_targets(_id: String) -> Dictionary: return {}
+func _listener_available() -> bool: return true
+func _repair_response(_draft: String, _reason: String, _exchange: bool) -> bool:
+	attempts += 1
+	return true
+func situation_block(_id: String) -> String: return ""
+func system_prompt(_id: String) -> String: return "Fixture"
+func _complete_solo(_p: String, _h: Array, _done: Callable) -> bool:
+	attempts += 1
+	return true
+func _synthesize_voice(_t: String, _p: Dictionary, _e: String, _cb: Callable) -> bool: return true
+func _next_group_beat() -> void: pass
+func _fail(_why: String) -> void: rejected += 1
+"""
+	check(fixture.reload() == OK, "walk fixture")
+	var d: Node = fixture.new()
+	d.actions = WalkActions.new()
+	d.add_child(d.actions)
+	d.hud = Hud.new()
+	d.add_child(d.hud)
+	d._tag_regex.compile(d.EMOTION_TAG)
+	d._current = "maud_pie"
+	d.characters.maud_pie = {"profile":{"name":"Maud Pie"}, "history":[], "spoken":[]}
+	d.characters.maud_pie.node = Node3D.new()
+	d.add_child(d.characters.maud_pie.node)
+	var actor := Executor.new()
+	d.actions.add_child(actor)
+	d.actions.executors.maud_pie = actor
+	var gaze := " [look_at: player]"
+	var market := " [go_to: landmark:horseville_market]"
+	var lead := " [lead: player, landmark:burger_joint_01]"
+	var owned := actor.movement.duplicate()
+	# [request, response, expected action types, already following]
+	for row: Array in [
+		["Sure, let's walk over there.", "I am walking beside you toward the ridge; we can rest once we get there." + gaze, ["look_at","follow"], false],
+		["Yeah, follow me and uh let's go to those hills together.", "I'm walking right beside you; we can see the hills together." + gaze, ["look_at","follow"], false],
+		["Follow me.", "Yes!" + gaze, ["look_at","follow"], false],
+		["Right, follow me then", "I am walking right behind you; the path is uneven but stable enough." + gaze, ["look_at","follow"], false],
+		["I flew back, follow me and we'll walk over there.", "Walking after you is better than flying." + gaze, ["look_at","follow"], false],
+		["Do you want to lead the way over to Hayburger?", "Fine, follow my shadow." + gaze + lead, ["look_at","lead"], false],
+		["We could adventure without a map.", "That sounds like an adventure where we find things, not just what a map shows." + gaze + market, ["look_at"], true],
+		["I see a rock over there. Let's go check it out.", "That looks interesting. Let's walk closer to see the layers." + gaze + market, ["look_at"], true],
+		["Let's go check it out.", "Let's walk closer." + gaze, ["look_at"], true],
+		["Let's go to the market.", "Sure, let's go!" + market, ["go_to"], true],
+		["Let's go check it out.", "I'm heading to the market." + market, ["go_to"], true],
+		["Let's go check out the market over there.", "Let's walk closer." + market, ["go_to"], true],
+		["Let's go check it out.", "The market looks closer now." + market, ["go_to"], true],
+		["Let's go check it out.", "I'm off on my own." + market, ["go_to"], true],
+		["Follow me.", "I'll follow you. [look_at: player] [mood: happy] [friendship: +1]", ["look_at", "follow"], false],
+		["Follow me.", "I am right behind you! [look_at: player] [stand]", ["look_at","follow"], false],
+		["I will walk you back home.", "That sounds like a fine idea! We can head back to the farm together.", ["follow"], false],
+		["Alright, well, do you mind if I walk you home?", "That sounds wonderful!", ["follow"], false],
+		["Follow me.", "Sure!" + gaze + " [follow: player]", ["look_at","follow"], false],
+		["Follow me.", "Sure!" + gaze, ["look_at"], true],
+		["Follow me.", "No, I'll stay here. [stay]", ["stay"], false],
+		["Follow me.", "Where are we going?" + gaze, ["look_at"], false],
+		["Don't follow me.", "Okay, I'll stay here. [stay]", ["stay"], true],
+		["Seems like the follow didn't go through.", "I'm right beside you." + gaze, ["look_at"], false],
+		["Would you like me to lead the way?", "Yes, please! Lead the way!" + gaze, ["look_at","follow"], false],
+		["Want to try following me, Applejack?", "Lead the way, partner. I'm right behind ya.", ["follow"], false],
+		["I know the way. Follow me.", "Ooh! I'm right behind you!" + lead, ["follow"], false],
+		["Let's go for a walk.", "A walk sounds lovely! [stand]", ["follow"], false],
+	]:
+		actor.movement = owned.duplicate() if row[3] else {}
+		actor.command_owner = "follow1" if row[3] else ("rest_after_command" if d._turn_id < 2 else "")
+		var before := actor.movement.duplicate()
+		d.group.clear()
+		d._turn_id += 1
+		d._pending_actions = []
+		d._player_text = row[0]
+		d.state = "thinking"
+		d.attempts = 0
+		d.rejected = 0
+		d._on_reply(row[1], "", d._turn_id)
+		var types: Array = d._pending_actions.map(func(a): return a.type)
+		check(types == row[2] and d.attempts == 0 and d.rejected == 0 and d.state == "rendering",
+			"walk %s got %s attempts %d" % [row[0], types, d.attempts])
+		check("[follow" not in d._pending_text and "[go_to" not in d._pending_text, "no action tag in staged voice")
+		if d.group.active():
+			var all_actions := []
+			for beat: Dictionary in d.group.beats: all_actions.append_array(beat.actions)
+			check(all_actions == d._pending_actions, "multi-sentence actions staged once")
+		check(actor.movement == before and not d.WALK_RESOLVER.solo.is_valid(), "no early dispatch or leaked callback")
+		for action: Dictionary in d._pending_actions:
+			check(d.ACTION_SCHEMA.validate(action, d.actions.context("maud_pie", {})) == "", "valid proposal")
+	# Earlier playtests and negative contrasts from the archived action suite.
+	var policy: Script = d.WALK_RESOLVER
+	for row in [
+		["Let's go back.", "May luck follow you through every door."],
+		["Follow me.", "The boulder is right behind you."],
+		["Why should you follow me?", "Yes."],
+		["Follow me.", "Okay, I'll sit here."],
+		["The story ends with the words follow me.", "Sure."],
+		["Can I quote 'follow me' in my story?", "Absolutely."],
+		["Remember, I said follow me.", "Yes."],
+		["I am already following you.", "Sure."],
+		["I won't walk you home.", "Okay."],
+		["Please take the lead.", "Sure, I'll follow you."],
+		["Would you lead the way?", "Yes, follow me!"],
+		["Follow me.", "I will follow you if I finish work."],
+		["Follow me.", "Sure, but I would rather stay."],
+		["Follow me.", "I can't follow you right now."],
+		["Follow me.", "Maybe later."],
+		["Follow me.", "You said I'm right behind you."],
+		["Everyone follow me.", "I'm right behind you!"],
+		["Follow her.", "I'm right behind you!"],
+		["Do you like cupcakes?", "Absolutely!"],
+		["Follow me.", "I'd rather stay here."],
+		["Don't follow me.", "I am walking beside you."],
+		["Stop following me.", "Sure."],
+		["You don't have to follow me.", "Sure."],
+	]:
+		check(policy.decision(row[0], row[1], [], false) == "", "abstain " + row[0] + row[1])
+	for verb in ["cancel","stay","approach","go_home","sit","pay_player","follow"]:
+		check(policy.decision("Follow me.", "Sure!", [{"type":verb}], false) == "", "retain " + verb)
+	for answer in ["Yes!", "No worries, I'll follow you.", "Lead the way!", "I'm coming!", "Right behind ya!", "No problem!"]:
+		check(policy.decision("Follow me.", answer, [], false) == "follow", "recognized " + answer)
+	d.group.clear()
+	d.state = "thinking"
+	d._player_text = "Follow me."
+	d._turn_id += 1
+	actor.movement = {}
+	actor.command_owner = ""
+	for blocked in ["unavailable", "missing player", "occupied", "stale", "proactive", "authored", "other listener", "group", "wrong turn"]:
+		d.actions.allowed = blocked != "unavailable"
+		d.actions.player = blocked != "missing player"
+		actor.command_owner = "story" if blocked == "occupied" else ""
+		actor.movement = owned.duplicate() if blocked == "stale" else {}
+		d._proactive_turn = blocked == "proactive"
+		d._authored_active = "story" if blocked == "authored" else ""
+		d._listener_id = "minuette" if blocked == "other listener" else "player"
+		if blocked == "group": d.group.members.assign(["maud_pie","minuette"])
+		d._pending_actions = []
+		d.state = "thinking"
+		d._on_reply("I'm right behind you!", "", d._turn_id + (1 if blocked == "wrong turn" else 0))
+		check(d._pending_actions.is_empty() and not policy.solo.is_valid(), "no invention " + blocked)
+		d.group.clear()
 	d.free()

@@ -1,6 +1,6 @@
 # Local Dialogue
 
-The **0.4.0 local candidate** targets Home Equestria **0.4.0.1-maredev** on Linux. It works with the configured cloud or local dialogue model and speech providers. Version 0.3.0 was built for earlier game releases.
+The **0.4.1 local candidate** targets Home Equestria **0.4.0.1-maredev** on Linux. It works with the configured cloud or local dialogue model and speech providers. Version 0.3.0 was built for earlier game releases.
 
 **[Latest published release](https://github.com/ponywizard/local-dialogue/releases/latest/download/local_dialogue.pck)** · [Release notes](https://github.com/ponywizard/local-dialogue/releases)
 
@@ -8,7 +8,7 @@ The **0.4.0 local candidate** targets Home Equestria **0.4.0.1-maredev** on Linu
 
 Open **Settings → Mods → Open mods folder** in Home: Equestria, copy `local_dialogue.pck` into that folder, and restart the game. To remove it, switch **Local Dialogue** off in Settings → Mods and restart. When updating, replace the previous pack and restart.
 
-The mod extends the active conversation director, dialogue client, and TTS client cleanly without overwriting game files or save data, and remains compatible with bundled mods such as **Ponyville Overhaul** and **Board Games**.
+The mod extends the active conversation director, travel consistency check, dialogue client, and TTS client cleanly without overwriting game files or save data, and remains compatible with bundled mods such as **Ponyville Overhaul** and **Board Games**.
 
 ## 0.4.0.1 compatibility
 
@@ -18,6 +18,8 @@ For the private paired llama.cpp relay, the OpenAI-compatible connection must us
 
 ## What changes in play
 
+- **Following on solo walks.** When you ask a pony to follow and she agrees, the mod can supply a missing follow action locally. An invitation like “Let's walk over there” also works if she says she'll walk beside or behind you. If she's already following, talking about exploring together can keep an unrelated trip to the market from taking over. These cases need no extra model request.
+- **Who leads matters.** Try asking her to lead you to Hayburger, waiting for arrival and then asking her to follow you. A named trip should still work. The check looks for English cues and skips refusals, questions in the reply, group turns and conflicting actions. It won't start a new follow while another movement owns the pony. The game still checks the target when speech begins and handles navigation. A console entry for a proposed follow records the decision only. If a walk fails, check acceptance and movement separately.
 - **Lean v2 character cards.** Sixteen characters have shorter descriptions of how they speak. Big McIntosh gets a slow country drawl, Luna gets a formal cadence, and Zecora gets short rhyming couplets. The cards keep each character's relevant household and first-meeting details. [Full cast list for this update](releases/v0.3.0.md)
 - **Audited system prompt and full-cast personas (139 characters).** Tightens the system prompt and cleans up all core, princess, and 129 background pony personas — removing stock catchphrase priming, meta-references, off-era canon leaks, prior-acquaintance assumptions, and stage-direction cues that encourage repetitive or theatrical replies. Custom persona edits (from the in-game prompt editor or another mod) always take precedence; when Ponyville Overhaul is enabled, Overhaul-specific character traits (Amethyst Star, Cherry Berry) are preserved.
 - **Clearer speaker attribution and echo prevention.** Labels your latest words with `PLAYER:` in both solo and addressed group prompts (while leaving your on-screen text and journal unchanged) so models do not confuse who spoke. If a pony still copies or closely paraphrases your line back at you, the mod retries once before anything is spoken, logged, or executed; in a group it regenerates the whole exchange. Brief quotations, clarifications, perspective shifts, and farewells still pass.
@@ -35,7 +37,7 @@ python3 tools/build_pack.py --game-source "$GAME_SOURCE" --godot "$ENGINE"
 python3 tools/check_pack.py --godot "$ENGINE"
 ```
 
-The checks run in disposable profiles with synthetic messages, default and restored names, and the pack disabled. After installing, use Continue and verify a successful summary, then check solo and group replies, action repairs, captions and Breeze in the headset. Disabling Local Dialogue and restarting returns to the bundled behavior.
+The checks run in disposable profiles with synthetic messages and adapted playtest cases, default and restored names, and the pack disabled. After installing, use Continue and verify a successful summary, then check solo and group replies, action repairs, captions and Breeze in the headset. Disabling Local Dialogue and restarting returns to the bundled behavior.
 
 The published release workflow and checksum still refer to 0.3.0. Update the builder revision, inputs, checksum and release notes together before publishing the next version.
 

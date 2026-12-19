@@ -2,8 +2,8 @@
 	"id": "local_dialogue",
 	"name": "Local Dialogue",
 	"author": "ponywizard",
-	"version": "0.4.0",
+	"version": "0.4.1",
 	"game_version": "0.4.0.1-maredev",
-	"description": "Improves dialogue quality for both cloud and local AI providers: audited system prompt, Lean v2 Tier-1A and full-cast personas, solo/group player attribution, echo retries, stop/stay checks for active followers, dialect-bleed guard, HTML <br> and stage-direction cleanup, and synthesis-only giggles for Breeze/MOSS TTS. Supports summaries on the paired Gemma tunnel.",
-	"extends": ["res://mods/local_dialogue/llm.gd", "res://mods/local_dialogue/tts.gd", "res://mods/local_dialogue/director.gd"]
+	"description": "Improves dialogue quality for both cloud and local AI providers: audited system prompt, Lean v2 Tier-1A and full-cast personas, solo/group player attribution, echo retries, local solo follow resolution, stop/stay checks for active followers, dialect-bleed guard, HTML <br> and stage-direction cleanup, and synthesis-only giggles for Breeze/MOSS TTS. Supports summaries on the paired Gemma tunnel.",
+	"extends": ["res://mods/local_dialogue/llm.gd", "res://mods/local_dialogue/tts.gd", "res://mods/local_dialogue/travel_intent.gd", "res://mods/local_dialogue/director.gd"]
 }
