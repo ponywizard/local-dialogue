@@ -60,7 +60,7 @@ func _apply_personas() -> void:
 
 func _group_prompt() -> String:
 	var prompt := super()
-	if not group.ambient and not DIALECT_GUARD in prompt and DIALECT_ANCHOR in prompt:
+	if not group.ambient and "voice and dialect" not in prompt and DIALECT_ANCHOR in prompt:
 		prompt = prompt.replace(DIALECT_ANCHOR, DIALECT_ANCHOR + DIALECT_GUARD)
 	return prompt
 
@@ -194,15 +194,3 @@ func _retry_dialogue(exchange: bool, reason: String, purpose: String, notice: St
 	elif _complete_solo(prompt, messages, _on_reply.bind(_turn_id)): return "requested"
 	_fail(notice)
 	return "unavailable"
-
-
-## Stock wait-here repairs normally accept only [stay]. A valid cancellation
-## or rest action also replaces follow. Other physical requests keep stock rules.
-static func tag_request(request: String) -> Array:
-	var row := super(request)
-	if row.is_empty() or row[0] != "wait here": return row
-	if not FOLLOW_STOP.requested(request): return []
-	var tags: Array = row[2].duplicate()
-	for tag: String in FOLLOW_STOP.STOP_ACTIONS + ["cancel"]:
-		if tag not in tags: tags.append(tag)
-	return [row[0], row[1], tags]

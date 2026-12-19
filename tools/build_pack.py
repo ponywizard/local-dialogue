@@ -3,7 +3,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -16,37 +15,53 @@ PACKER_FILES = (
     "tools/build/packs.gd",
     "world/modding/mod_loader.gd",
     "world/modding/bundled_mods.gd",
+    "world/modding/scene_migrator.gd",
+    "world/modding/legacy_layer.gd",
+    "world/names/id_alias.gd",
 )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game-source", type=Path, required=True)
-    parser.add_argument("--godot", default="godot", help="Godot 4.5.2 editor executable")
+    parser.add_argument("--godot", default="godot", help="0.4.0.1 Linux release engine or official Godot 4.5.2")
     parser.add_argument("--out", type=Path, default=ROOT / "dist/local_dialogue.pck")
     args = parser.parse_args()
 
     game = args.game_source.resolve()
     manifest = json.loads((MOD / "mod.json").read_text(encoding="utf-8"))
-    settings = (game / "project.godot").read_text(encoding="utf-8")
-    version = re.search(r'^config/version="([^"]+)"$', settings, re.MULTILINE)
-    if not version or version[1] != manifest["game_version"]:
-        parser.error(f"Use the game source for {manifest['game_version']}")
+    # Upstream retains its old base application version in project.godot.
+    # Pin the builder to the tested game commit when using a Git checkout.
+    if (game / ".git").exists():
+        result = subprocess.run(
+            ["git", "-C", game, "merge-base", "--is-ancestor",
+             "ae89f94f251f3879877b8b5a17b92fa6487280e7", "HEAD"], capture_output=True)
+        if result.returncode:
+            parser.error("Use the 0.4.0.1 game checkout (ae89f94f) or a local branch based on it")
+    for relative in PACKER_FILES:
+        if not (game / relative).is_file():
+            parser.error(f"Missing builder source {relative}")
     godot = shutil.which(args.godot)
     if godot is None:
         parser.error(f"Godot executable not found: {args.godot}")
     godot = str(Path(godot).resolve())
     engine_version = subprocess.check_output([godot, "--version"], text=True).strip()
-    if not engine_version.startswith("4.5.2.stable.official."):
-        parser.error(f"Use the official Godot 4.5.2 editor for reproducible packs (found {engine_version})")
+    export = engine_version == "4.5.stable.he1.876b29033"
+    if not export and not engine_version.startswith("4.5.2.stable.official."):
+        parser.error(f"Use the 0.4.0.1 Linux engine or official Godot 4.5.2 (found {engine_version})")
 
     output = args.out.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="local-dialogue-build-", dir=output.parent) as tmp:
         stage = Path(tmp)
+        if export:
+            # Keep the release engine away from its adjacent stock PCK.
+            godot = shutil.copy2(godot, stage / "godot")
+            (stage / ".godot").mkdir()
+            (stage / ".godot/global_script_class_cache.cfg").write_text("list=Array[Dictionary]([])\n")
         (stage / "project.godot").write_text(
             'config_version=5\n[application]\nconfig/name="Local Dialogue pack builder"\n'
-            f'config/version="{version[1]}"\n', encoding="utf-8"
+            f'config/version="{manifest["game_version"]}"\n', encoding="utf-8"
         )
         for relative in PACKER_FILES:
             target = stage / relative

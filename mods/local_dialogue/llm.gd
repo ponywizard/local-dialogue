@@ -43,3 +43,16 @@ func _label_group_player_speech(messages: Array, cue: String) -> Array:
 		outgoing[-1] = last
 		return outgoing
 	return _label_player_speech(messages, cue)
+
+
+## The paired Gemma relay disables thinking and rejects max_tokens above 4096.
+## Both memory writers add a reasoning allowance larger than the relay can use.
+## Keep the original visible budget and let the game build the entire request.
+func build_request(system: String, messages: Array, limits: Dictionary = {}) -> Dictionary:
+	if provider == "openai" and model == "gemma-4-26b-a4b" \
+			and base_url in ["http://127.0.0.1:18791/v1", "http://localhost:18791/v1"] \
+			and limits.get("purpose") in ["summary", "story_summary"] \
+			and limits.has("output_tokens") and int(limits.get("reasoning_room", 0)) > 0:
+		limits = limits.duplicate()
+		limits.erase("reasoning_room")
+	return super(system, messages, limits)
