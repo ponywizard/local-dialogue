@@ -261,7 +261,7 @@ class WalkActions extends Node:
 	var player := true
 	var said := ""
 	func context(_id: String, _targets: Dictionary) -> Dictionary:
-		var caps := ["lead", "go_to", "look_at", "stand", "stay", "cancel", "sit"]
+		var caps := ["lead", "go_to", "look_at", "approach", "stand", "stay", "cancel", "sit"]
 		if allowed: caps.append("follow")
 		return {"player_said":said, "capabilities":caps, "targets":{"player":{}} if player else {},
 			"locations":["landmark:horseville_market","landmark:burger_joint_01"],
@@ -312,9 +312,18 @@ func _fail(_why: String) -> void: rejected += 1
 	var gaze := " [look_at: player]"
 	var market := " [go_to: landmark:horseville_market]"
 	var lead := " [lead: player, landmark:burger_joint_01]"
+	var approach := " [approach: player]"
 	var owned := actor.movement.duplicate()
 	# [request, response, expected action types, already following]
 	for row: Array in [
+		["It looks like my friend wants to see me. Do you want to come along?", "Yes, we can look at the view while we wait." + gaze + approach, ["look_at"], true],
+		["Do you want to come along?", "Yes!" + approach, [], true],
+		["Keep following me.", "I'm right behind you." + approach, [], true],
+		["Come closer, please.", "Of course!" + approach, ["approach"], true],
+		["Do you want to come along?", "Yes!" + approach, ["approach"], false],
+		["Come along.", "Yes, I'll come closer." + approach, ["approach"], true],
+		["Would you like to come along?", "Maybe later." + approach, ["approach"], true],
+		["Can you help with the spare in the barn?", "Yes." + market, ["go_to"], true],
 		["Follow me to the market.", "Yes, I'm right behind you." + market, ["follow"], false],
 		["Follow me to the market.", "Sure!" + gaze + " [lead: player, landmark:horseville_market]", ["look_at","follow"], false],
 		["Follow me to the market.", "Sure!" + gaze + " [follow: player]", ["look_at","follow"], false],
@@ -378,6 +387,17 @@ func _fail(_why: String) -> void: rejected += 1
 		check(actor.movement == before and not d.WALK_RESOLVER.on_check.is_valid(), "no early dispatch or leaked callback")
 		for action: Dictionary in d._pending_actions:
 			check(d.ACTION_SCHEMA.validate(action, d.actions.context("maud_pie", {})) == "", "valid proposal")
+	# A stale movement record does not justify dropping an approach.
+	d.group.clear()
+	d._turn_id += 1
+	d.state = "thinking"
+	d._player_text = "Want to come along?"
+	d.actions.said = d._player_text
+	actor.movement = owned.duplicate()
+	actor.command_owner = "elsewhere"
+	d._pending_actions = []
+	d._on_reply("Yes!" + approach, "", d._turn_id)
+	check(d._pending_actions.size() == 1 and d._pending_actions[0].type == "approach", "unowned follow cannot suppress approach")
 	# Earlier playtests and negative contrasts from the archived action suite.
 	var policy: Script = d.WALK_RESOLVER
 	for row in [
@@ -409,6 +429,11 @@ func _fail(_why: String) -> void: rejected += 1
 		["You don't have to follow me.", "Sure."],
 	]:
 		check(policy.decision(row[0], row[1], [], false) == "", "abstain " + row[0] + row[1])
+	var near := {"type":"approach","target_id":"player"}
+	for request in ["Do you want to come along and give me a hug?", "Come closer, then follow me.", "Don't come along.", "I said come along.", "Come along with Twilight.", "Let's sit here."]:
+		check(policy.decision(request, "Sure!", [near], true) == "", "allow approach " + request)
+	for actions in [[{"type":"approach","target_id":"minuette"}], [near,{"type":"sit"}], [near, near]]:
+		check(policy.decision("Come along.", "Yes!", actions, true) == "", "protect other actions")
 	for verb in ["cancel","stay","approach","go_home","sit","pay_player","follow"]:
 		check(policy.decision("Follow me.", "Sure!", [{"type":verb}], false) == "", "retain " + verb)
 	for answer in ["Yes!", "No worries, I'll follow you.", "Lead the way!", "I'm coming!", "Right behind ya!", "No problem!"]:
@@ -535,6 +560,8 @@ func _fail(_why: String) -> void: attempts += 1
 		["Everyone, follow me.", "maud_pie: I'll follow you!" + go + "\nminuette:" + go, ["maud_pie:follow"]],
 		["Maud and Minuette, follow me.", "maud_pie: Sure!\nminuette: Yes!\npokey_pierce: Absolutely!", ["maud_pie:follow","minuette:follow"]],
 		["Maud, follow me.", "maud_pie: Sure!\nminuette: Let's go to the market!" + go, ["maud_pie:follow","minuette:go_to"]],
+		["Maud, come along.", "maud_pie: Yes! [look_at: player] [approach: player]\nminuette: Good luck!", ["maud_pie:look_at"], true],
+		["Minuette, come along.", "maud_pie: Yes! [approach: player]\nminuette: No thanks.", ["maud_pie:approach"], true],
 		["Maud, keep following me to the market.", "maud_pie: Yes!" + go + "\nminuette: Okay!", [], true],
 		["Lead me to the market.", "maud_pie: Yes." + lead, ["maud_pie:lead"]],
 		["Let's go to the market.", "maud_pie: Okay!" + go, ["maud_pie:go_to"]],

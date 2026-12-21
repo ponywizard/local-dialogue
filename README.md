@@ -1,12 +1,12 @@
 # Local Dialogue
 
-The **0.4.3 local candidate** targets Home Equestria **0.4.0.1-maredev** on Linux. It works with the configured cloud or local dialogue model and speech providers. Version 0.3.0 was built for earlier game releases.
+The **0.4.4 local candidate** targets Home Equestria **0.4.0.1-maredev** on Linux. It works with the configured cloud or local dialogue model and speech providers. Version 0.3.0 was built for earlier game releases.
 
 **[Latest published release](https://github.com/ponywizard/local-dialogue/releases/latest/download/local_dialogue.pck)** · [Release notes](https://github.com/ponywizard/local-dialogue/releases)
 
 ## Install
 
-For the **local 0.4.3 build**, open **Settings → Mods → Open mods folder** in Home Equestria and close the game. Move any previous Local Dialogue pack outside the mods folder. Install one copy of `00_local_dialogue.pck` and restart. Keep the prefix so this build loads before Conversation Fixes. Otherwise the group conversation script can retain the original travel check and request a rewrite for a bystander's reply. Switch Local Dialogue off in Settings → Mods and restart to disable it.
+For the **local 0.4.4 build**, open **Settings → Mods → Open mods folder** in Home Equestria and close the game. Move any previous Local Dialogue pack outside the mods folder. Install one copy of `00_local_dialogue.pck` and restart. Keep the prefix so this build loads before Conversation Fixes. Otherwise the group conversation script can retain the original travel check and request a rewrite for a bystander's reply. Switch Local Dialogue off in Settings → Mods and restart to disable it.
 
 The mod extends the active conversation director, travel consistency check, group decoder, story store, dialogue client and TTS client cleanly without overwriting game files or save data, and remains compatible with bundled mods such as **Ponyville Overhaul** and **Board Games**.
 
@@ -20,6 +20,7 @@ For the private paired llama.cpp relay, the OpenAI-compatible connection must us
 
 - **Older dialogue models.** Group replies can use pre-0.4 speaker IDs for ponies already in the conversation. The old forest rescue and letter tags also work when the game makes those actions available. The mod leaves spoken names, travel destinations and your name settings alone.
 - **Following on solo walks.** When you ask a pony to follow and she agrees, the mod can supply a missing follow action locally. An invitation like “Let's walk over there” also works if she says she'll walk beside or behind you. If she's already following, talking about exploring together can keep an unrelated trip to the market from taking over. These cases need no extra model request.
+- **Continuing a walk.** If an active follower accepts “Want to come along?” but suggests a one-time approach to you, the mod keeps the existing follow and any gaze action. A specific request to come closer, an approach to someone else, a refusal or a conflicting action stays with the game. This check makes no new model request.
 - **Who leads a walk.** “Follow me to the library” and “I'll walk you home” put you in front. “Lead me to Hayburger” asks the pony to guide you. “Let's go to the market” leaves room for a shared destination. The mod updates the stock solo and group instructions without reordering the tags. It respects prompt edits. For clear English requests and acceptances it can repair a reversed lead or mapped trip locally, including when the game changed a follow after recognizing the destination.
 - **Invitations in groups.** Name the ponies or say “Everyone, follow me.” A plain “follow me” addresses the primary listener. The mod checks individual replies to you and skips ambiguous, repeated, silent and declining speakers. It suppresses automatic companions on player-led walks. It leaves independent spoken actions in place. The game still validates proposals, owns movement and handles navigation. Check acceptance and actual movement separately.
 - **Predictions in memory.** A private `NEXT` forecast stays in the original journal note. It no longer opens a `Soon:` thread. Existing predictions stay in the database and are filtered out of open threads sent to dialogue. Genuine wants and witnessed speech still count. This does not rewrite diaries or settle old plans.

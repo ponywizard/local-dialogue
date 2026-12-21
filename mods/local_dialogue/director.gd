@@ -141,7 +141,7 @@ func _on_group_reply(text: String, error: String, turn: int) -> void:
 		if not draft.is_empty() and _listener_available() and _group_turn_valid() and _reject_draft(draft, true):
 			return
 	if not error.is_empty() or turn != _turn_id or state != "thinking" or not group.active() or group.ambient \
-			or _proactive_turn or not _authored_active.is_empty() or not WALK_RESOLVER.player_leads(_player_text):
+			or _proactive_turn or not _authored_active.is_empty() or not WALK_RESOLVER.group_invitation(_player_text):
 		super(text, error, turn)
 		return
 	var handled := []
@@ -159,6 +159,7 @@ func _on_group_reply(text: String, error: String, turn: int) -> void:
 
 func _resolve_group_walk(beats: Array, turn: int, contexts: Dictionary, handled: Array) -> void:
 	if turn != _turn_id or not group.active() or group.ambient: return
+	var guided := WALK_RESOLVER.player_leads(_player_text)
 	var invited := WALK_RESOLVER.invited(_player_text, group.members, characters)
 	var counts := {}
 	for beat: Dictionary in beats:
@@ -168,11 +169,12 @@ func _resolve_group_walk(beats: Array, turn: int, contexts: Dictionary, handled:
 		if beat.get("silent_travel", false): continue
 		if actor not in invited or beat.listener_id != "player":
 			# A bystander's "yes" isn't acceptance of another pony's invitation.
-			handled.append(beat.actions)
+			if guided: handled.append(beat.actions)
 			continue
 		if counts[actor] != 1: continue
 		if _plan_walk(_player_text, beat.speech, beat.actions, actor, turn, contexts[actor], true):
 			handled.append(beat.actions)
+	if not guided: return
 	# A silent destination-only companion line is valid only while an actual
 	# speaker still takes that trip. Never manufacture consent from silence.
 	var destinations := []
@@ -195,7 +197,7 @@ func _next_group_beat() -> void:
 func _remove_inferred_followers() -> void:
 	# The bundled group helper can add silent followers after decoding. Leave
 	# model-authored lines intact. Suppress only its inferred joins on this walk.
-	if group.active() and group.cursor == 0 and not group.ambient and group.resolve_player_walk.is_valid():
+	if group.active() and group.cursor == 0 and not group.ambient and group.resolve_player_walk.is_valid() and WALK_RESOLVER.player_leads(_player_text):
 		for i in range(group.beats.size() - 1, -1, -1):
 			var beat: Dictionary = group.beats[i]
 			if not beat.get("silent_travel", false) or beat.actions.size() != 1: continue

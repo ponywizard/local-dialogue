@@ -10,6 +10,8 @@ static var _past := RegEx.create_from_string(r"\b(?:yesterday|earlier|remember|l
 static var _negative := RegEx.create_from_string(r"\b(?:never|no|not|don't|do not|stop|quit|won't|can't|cannot|shouldn't|couldn't|wouldn't|didn't|instead|unless|if|until|tomorrow|later)\b")
 static var _lead_request := RegEx.create_from_string(r"\b(?:you (?:please )?(?:lead|take the lead)|lead (?:me|us)|please (?:lead|take the lead)|i(?:'ll| will| can) follow you|show me the way)\b")
 static var _direct := RegEx.create_from_string(r"\b(?:follow me|(?:try|mind|keep) following me|(?:come|walk|tag)(?: along)? (?:with|beside|behind) me|come along|(?:i'll|i will|can i|me to) (?:lead the way|take the lead)|(?:i'll|i will|can i|if i) walk you (?:back )?home)\b")
+static var _along := RegEx.create_from_string(r"\b(?:(?:come|walk|tag)(?: along)? (?:with|beside|behind) me|come along(?! with))\b")
+static var _proximity := RegEx.create_from_string(r"\b(?:approach|closer|nearer|come (?:over |up )?here|come (?:right )?(?:up )?to me|walk up to|come over|step (?:up|over)|stand (?:by|beside|next to)|hug|kiss|cuddle|wait here|stop here)\b")
 static var _shared := RegEx.create_from_string(r"\b(?:let's (?:go|walk|head out)|go (?:on|for) a walk|walk together)\b")
 static var _explore := RegEx.create_from_string(r"\b(?:without a map|explor(?:e|ing)|(?:further|farther) out|(?:over|out) there|check (?:it|that|this|them) out|(?:go|walk|look) closer)\b")
 static var _destination := RegEx.create_from_string(r"\b(?:(?:go|head|walk|lead|run|trot|fly|return)(?:ing)?(?: (?:over|on|back|out|down|up|along|with me|with you))* (?:to|towards?)|(?:back|follow me|follow you) to|(?:to|towards?) the|go home|head home|meet at)\b")
@@ -40,13 +42,18 @@ static func player_leads(request: String) -> bool:
 	return not ("i know the way" in cue and not _direct.search(cue) and not _destination.search(cue) and not _shared.search(cue))
 
 
+# An invitation to come along can preserve a follow in a group without
+# changing the rules for a shared outing or adding a follow for another pony.
+static func group_invitation(request: String) -> bool:
+	return player_leads(request) or _along.search(invitation(request)) != null
+
+
 static func decision(request: String, speech: String, proposed: Array, following: bool, addressed_group := false) -> String:
 	var cue := invitation(request)
 	var answer := _quoted.sub(STOP.plain(speech), "", true).strip_edges()
 	if cue.is_empty() or answer.is_empty() or _past.search(cue) or _lead_request.search(_player_leads.sub(cue, "", true)): return ""
 	if STOP.requested(cue) or (not addressed_group and STOP.addresses_group(cue)) or _question.search(cue): return ""
 	var guided := player_leads(cue)
-	if addressed_group and not guided: return ""
 	var direct := guided or _direct.search(cue) != null
 	var shared := _shared.search(cue) != null
 	var explore := following and _explore.search(cue) != null
@@ -58,9 +65,16 @@ static func decision(request: String, speech: String, proposed: Array, following
 	var movement := ""
 	for action: Dictionary in proposed:
 		if action.type == "look_at": continue
-		if movement != "" or action.type not in ["go_to", "lead", "stand"]: return ""
-		if action.type == "lead" and action.get("target_id") != "player": return ""
+		if movement != "" or action.type not in ["go_to", "lead", "stand", "approach"]: return ""
+		if action.type in ["lead", "approach"] and action.get("target_id") != "player": return ""
 		movement = action.type
+	# An approach ends as soon as the pony is close. Drop just this one
+	# proposal when she already owns the walk and accepts continuing it.
+	if movement == "approach":
+		if not following or not agreed or not (guided or _along.search(cue)): return ""
+		if _proximity.search(cue) or _proximity.search(answer): return ""
+		return "keep"
+	if addressed_group and not guided: return ""
 	# The stock decoder can promote even a correct follow to lead when it
 	# recognizes a place. Restore the role after decoding, before dispatch.
 	if guided and agreed:
@@ -114,6 +128,7 @@ static func apply(plan: String, proposed: Array, turn: int, context: Dictionary)
 static func invited(request: String, members: Array, characters: Dictionary) -> Array:
 	var cue := invitation(request)
 	var verb := _player_leads.search(cue)
+	if verb == null: verb = _along.search(cue)
 	if verb == null or members.is_empty(): return []
 	var address := cue.left(verb.get_start())
 	var tail := cue.substr(verb.get_end()).strip_edges().trim_prefix(",").strip_edges()
