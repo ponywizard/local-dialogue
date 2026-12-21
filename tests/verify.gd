@@ -23,16 +23,20 @@ func run() -> void:
 	var d: Node = load("res://world/ai/conversation_director.gd").new()
 	d.config = d.CONFIG.load_config([])
 	check(d.has_method("_apply_personas") == enabled, "director chain")
-	var api: Node = mods.find_child("ChainTracker", true, false).get_parent().ai
+	var tracker := mods.find_child("ChainTracker", true, false)
+	var api: Node = tracker.get_parent().ai if tracker else null
 	check(not d.INTENT.missing("Follow me.", "Sure!", []).is_empty(), "unscoped stock travel guard")
 	check_budgets(d, api)
 	check_routes(d)
+	check_travel_prompts(d)
+	check_threads()
 	check_legacy(d)
 	if enabled:
 		check_cards(d)
 		check_text(d)
 		check_repair()
 		check_walk()
+		check_group_walk()
 	d.free()
 	print("LOCAL_TEST enabled=", enabled, " checks=", count, " failures=", failures)
 	quit(1 if failures else 0)
@@ -41,6 +45,7 @@ func check_budgets(d: Node, api: Node) -> void:
 	var memory: Script = load("res://world/ai/memory/story_memory.gd")
 	var client: Node = d.LLM.new()
 	for kind in ["summary", "story_summary"]:
+		if kind == "story_summary" and api == null: continue
 		var llm: Node = client if kind == "summary" else api._llm
 		llm.configure({"provider":"openai", "base_url":"http://127.0.0.1:18791/v1/", "model":"gemma-4-26b-a4b", "max_tokens":4096})
 		var room: int = memory.SUMMARY_REASONING_ROOM if kind == "summary" else api.REASONING_ROOM
@@ -254,10 +259,11 @@ class WalkActions extends Node:
 	var executors := {}
 	var allowed := true
 	var player := true
+	var said := ""
 	func context(_id: String, _targets: Dictionary) -> Dictionary:
 		var caps := ["lead", "go_to", "look_at", "stand", "stay", "cancel", "sit"]
 		if allowed: caps.append("follow")
-		return {"capabilities":caps, "targets":{"player":{}} if player else {},
+		return {"player_said":said, "capabilities":caps, "targets":{"player":{}} if player else {},
 			"locations":["landmark:horseville_market","landmark:burger_joint_01"],
 			"place_labels":{"landmark:horseville_market":"Market","landmark:burger_joint_01":"Hayburger"}}
 
@@ -309,6 +315,17 @@ func _fail(_why: String) -> void: rejected += 1
 	var owned := actor.movement.duplicate()
 	# [request, response, expected action types, already following]
 	for row: Array in [
+		["Follow me to the market.", "Yes, I'm right behind you." + market, ["follow"], false],
+		["Follow me to the market.", "Sure!" + gaze + " [lead: player, landmark:horseville_market]", ["look_at","follow"], false],
+		["Follow me to the market.", "Sure!" + gaze + " [follow: player]", ["look_at","follow"], false],
+		["Follow me to Hayburger.", "Yes!" + gaze + lead, ["look_at"], true],
+		["Follow me to Hayburger.", "Sure, I'll follow you." + gaze, ["look_at","follow"], false],
+		["Would you mind if I lead you back to the market?", "Yes, lead the way." + market, ["follow"], false],
+		["I'll walk you back home.", "Sure!" + market, ["follow"], false],
+		["I'll lead us to the market.", "Okay!" + market, ["follow"], false],
+		["I know the way to the market.", "I'll follow you!" + market, ["follow"], false],
+		["Please lead me to Hayburger.", "Sure, follow me!" + lead, ["lead"], false],
+		["Follow me to Hayburger.", "No, I'll stay here. [stay]", ["stay"], false],
 		["Sure, let's walk over there.", "I am walking beside you toward the ridge; we can rest once we get there." + gaze, ["look_at","follow"], false],
 		["Yeah, follow me and uh let's go to those hills together.", "I'm walking right beside you; we can see the hills together." + gaze, ["look_at","follow"], false],
 		["Follow me.", "Yes!" + gaze, ["look_at","follow"], false],
@@ -345,6 +362,7 @@ func _fail(_why: String) -> void: rejected += 1
 		d._turn_id += 1
 		d._pending_actions = []
 		d._player_text = row[0]
+		d.actions.said = row[0]
 		d.state = "thinking"
 		d.attempts = 0
 		d.rejected = 0
@@ -357,7 +375,7 @@ func _fail(_why: String) -> void: rejected += 1
 			var all_actions := []
 			for beat: Dictionary in d.group.beats: all_actions.append_array(beat.actions)
 			check(all_actions == d._pending_actions, "multi-sentence actions staged once")
-		check(actor.movement == before and not d.WALK_RESOLVER.solo.is_valid(), "no early dispatch or leaked callback")
+		check(actor.movement == before and not d.WALK_RESOLVER.on_check.is_valid(), "no early dispatch or leaked callback")
 		for action: Dictionary in d._pending_actions:
 			check(d.ACTION_SCHEMA.validate(action, d.actions.context("maud_pie", {})) == "", "valid proposal")
 	# Earlier playtests and negative contrasts from the archived action suite.
@@ -380,6 +398,9 @@ func _fail(_why: String) -> void: rejected += 1
 		["Follow me.", "Maybe later."],
 		["Follow me.", "You said I'm right behind you."],
 		["Everyone follow me.", "I'm right behind you!"],
+		["I know the way.", "Yes."],
+		["Let's sit down here.", "Yes!"],
+		["I'll follow you to the library.", "Sure."],
 		["Follow her.", "I'm right behind you!"],
 		["Do you like cupcakes?", "Absolutely!"],
 		["Follow me.", "I'd rather stay here."],
@@ -410,6 +431,134 @@ func _fail(_why: String) -> void: rejected += 1
 		d._pending_actions = []
 		d.state = "thinking"
 		d._on_reply("I'm right behind you!", "", d._turn_id + (1 if blocked == "wrong turn" else 0))
-		check(d._pending_actions.is_empty() and not policy.solo.is_valid(), "no invention " + blocked)
+		check(d._pending_actions.is_empty() and not policy.on_check.is_valid(), "no invention " + blocked)
 		d.group.clear()
+	d.free()
+
+
+func check_travel_prompts(d: Node) -> void:
+	var client: Node = d.LLM.new()
+	var edits: Script = load("res://world/ai/prompt_overrides.gd")
+	var rules: String = d._prompts.SOLO_ACTIONS + "\n" + d._prompts.RELATIONSHIP_RULES
+	var exchange: String = edits.text("director_prompts.08d97bc8")
+	for provider in ["openai", "gemini", "anthropic"]:
+		client.configure({"provider":provider, "model":"test", "base_url":"https://example.invalid"})
+		var messages := [{"role":"user","content":"Follow me to the market."}]
+		var solo: String = client.build_request(rules, messages).body
+		var multi: String = client.build_request(exchange, messages).body
+		check(("never [follow]" in solo) != enabled and ("Follow Anon only" in solo) != enabled, "solo " + provider)
+		check(("each invited pony who accepts" in multi) == enabled and ("never [follow]" in multi) != enabled, "group " + provider)
+		check(("He leads and you follow" in solo) == enabled, "who leads " + provider)
+		check("Follow me to the market." in multi and "Follow me to the market." in solo, "cue unchanged")
+	var key := "director_prompts.08d97bc8"
+	check(edits.save(key, "Personal travel rule. " + exchange) == "", "edit group prompt")
+	var edited: String = client.build_request(exchange, []).body
+	check("Personal travel rule." in edited and "never [follow]" in edited, "keep personal movement rules")
+	check(edits.revert(key) == "", "restore stock group prompt")
+	client.free()
+
+
+func check_threads() -> void:
+	var world: Node = load("res://world/ai/world_context.gd").new()
+	root.add_child(world)
+	if world.story == null: world.story = load("res://world/ai/memory/story_memory.gd").new()
+	var memory: RefCounted = world.story
+	check(memory.open("user://travel.db"), "test journal")
+	memory.clock = func(): return {"day":5,"minute":70}
+	var store: RefCounted = memory.store
+	var actor := "maud_pie"
+	var line: int = store.add_line(5, 60, "park", "say", "player", actor, "Soon: a spoken word.", [actor])
+	store._run("INSERT INTO threads (pony,text,opened) VALUES (?,?,?);", [actor,"Soon: stale forecast",line])
+	memory._store_brain("WANT maud_pie: inspect mica\nNEXT: predicted trip", actor, [actor])
+	var context: String = memory.context_for(actor, [], "mica", false)
+	check(("stale forecast" in context) != enabled, "existing prediction prompt")
+	check(("predicted trip" in context) != enabled, "new prediction prompt")
+	check("inspect mica" in context and "Soon: a spoken word." in context, "real wants and speech retained")
+	check("stale forecast" in str(store.open_threads(actor,12)), "legacy row retained")
+	check(("predicted trip" in str(store.open_threads(actor,12))) != enabled, "prediction promotion")
+	check("NEXT: predicted trip" in str(store.witnessed(actor, 8)), "private note retained")
+	store.close()
+	world.free()
+
+
+func check_group_walk() -> void:
+	var fixture := GDScript.new()
+	fixture.source_code = """
+extends "res://world/ai/conversation_director.gd"
+var attempts := 0
+func _ready() -> void:
+	set_process(false)
+	set_physics_process(false)
+func _exit_tree() -> void: pass
+func _action_targets(_id: String) -> Dictionary: return {}
+func _listener_available() -> bool: return true
+func _group_turn_valid() -> bool: return true
+func _repair_response(_draft: String, _reason: String, _exchange: bool) -> bool:
+	attempts += 1
+	return true
+func _next_group_beat() -> void: call("_remove_inferred_followers")
+func _fail(_why: String) -> void: attempts += 1
+"""
+	if fixture.reload() != OK:
+		check(false, "group fixture")
+		return
+	var d: Node = fixture.new()
+	root.add_child(d)
+	d.config = d.CONFIG.load_config([])
+	d.player_head = Camera3D.new()
+	d.add_child(d.player_head)
+	d.actions = WalkActions.new()
+	d.add_child(d.actions)
+	d._tag_regex.compile(d.EMOTION_TAG)
+	var ids: Array[String] = ["maud_pie", "minuette", "pokey_pierce"]
+	for id in ids:
+		var node := Node3D.new()
+		d.add_child(node)
+		node.position = Vector3(0,0,1+ids.find(id))
+		d.characters[id] = {"node":node,"profile":{"name":id.capitalize()},"spoken":[],"history":[],"heard":[],"prompt":""}
+		var executor := Executor.new()
+		executor.movement = {}
+		executor.command_owner = ""
+		d.actions.add_child(executor)
+		d.actions.executors[id] = executor
+	if "--stack" in OS.get_cmdline_user_args():
+		check(d._group_turns.get("_use_earshot_fix") == true, "Conversation Fixes still active")
+		check(d._holds.get_script() == load("res://world/ai/director_holds.gd"), "holds still active")
+		check(d._contacts.get_script() == load("res://world/ai/director_contacts.gd"), "contacts still active")
+	var go := " [go_to: landmark:horseville_market]"
+	var lead := " [lead: player, landmark:horseville_market]"
+	for row: Array in [
+		["Everyone, follow me to the market.", "maud_pie: Yes!" + lead + "\nminuette: I'll follow you." + go + "\npokey_pierce: No, I'll stay here. [stay]", ["maud_pie:follow","minuette:follow","pokey_pierce:stay"]],
+		["Minuette, follow me to the market.", "maud_pie: Sure!\nminuette: Yes, right behind you. [look_at: player]", ["minuette:look_at","minuette:follow"]],
+		["Follow me to the market.", "maud_pie: Sure! [follow: player]\nminuette: Yes!", ["maud_pie:follow"]],
+		["Maud, follow me and find Minuette.", "maud_pie: Okay!" + go + "\nminuette: Yes!", ["maud_pie:follow"]],
+		["Everyone, follow me.", "maud_pie: I'll follow you!" + go + "\nminuette:" + go, ["maud_pie:follow"]],
+		["Maud and Minuette, follow me.", "maud_pie: Sure!\nminuette: Yes!\npokey_pierce: Absolutely!", ["maud_pie:follow","minuette:follow"]],
+		["Maud, follow me.", "maud_pie: Sure!\nminuette: Let's go to the market!" + go, ["maud_pie:follow","minuette:go_to"]],
+		["Maud, keep following me to the market.", "maud_pie: Yes!" + go + "\nminuette: Okay!", [], true],
+		["Lead me to the market.", "maud_pie: Yes." + lead, ["maud_pie:lead"]],
+		["Let's go to the market.", "maud_pie: Okay!" + go, ["maud_pie:go_to"]],
+	]:
+		d.group.clear()
+		d.group.members.assign(ids)
+		d._turn_id += 1
+		d._current = ids[0]
+		var maud: Node = d.actions.executors.maud_pie
+		var active := row.size() > 3
+		maud.movement = {"id":"f","type":"follow","target_id":"player","status":"running"} if active else {}
+		maud.command_owner = "f" if active else ""
+		d._player_text = row[0]
+		d.actions.said = row[0]
+		d.state = "thinking"
+		d.attempts = 0
+		d._on_group_reply(row[1], "", d._turn_id)
+		var got := []
+		for beat: Dictionary in d.group.beats:
+			for action: Dictionary in beat.actions:
+				got.append(beat.speaker_id + ":" + action.type)
+		check(got == row[2] and d.attempts == 0, "group %s got %s attempts %d" % [row[0], got, d.attempts])
+		check(d._player_text == row[0], "unchanged player cue")
+		if row[0] == "Maud, follow me." and d._group_turns.get("_arrivals") is Array:
+			check(d._group_turns._arrivals.is_empty(), "no invented arrival")
+		check(not d.group.resolve_player_walk.is_valid() and not d.WALK_RESOLVER.on_check.is_valid(), "group callbacks cleared")
 	d.free()

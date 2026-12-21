@@ -92,24 +92,27 @@ func _on_reply(text: String, error: String, turn_id := -1) -> void:
 			return
 	# The stock static intent check has no actor argument. Bind only while
 	# this turn is being decoded, never while waiting for a provider or TTS.
-	var previous := WALK_RESOLVER.solo
-	WALK_RESOLVER.solo = Callable()
+	var previous := WALK_RESOLVER.on_check
+	WALK_RESOLVER.on_check = Callable()
 	if error.is_empty() and state == "thinking" and turn_id in [-1, _turn_id] and not _player_text.is_empty() \
 			and _listener_id == "player" and not group.active() and not _proactive_turn and _authored_active.is_empty():
-		WALK_RESOLVER.solo = _resolve_walk.bind(_current, _turn_id)
+		WALK_RESOLVER.on_check = _resolve_walk.bind(_current, _turn_id)
 	super(text, error, turn_id)
-	WALK_RESOLVER.solo = previous
+	WALK_RESOLVER.on_check = previous
 
 
 func _resolve_walk(request: String, speech: String, proposed: Array, actor: String, turn: int) -> bool:
 	if actor != _current or turn != _turn_id or state != "thinking" or request != _player_text: return false
-	WALK_RESOLVER.solo = Callable()
+	WALK_RESOLVER.on_check = Callable()
+	return _plan_walk(request, speech, proposed, actor, turn, actions.context(actor, _action_targets(actor)), false)
+
+
+func _plan_walk(request: String, speech: String, proposed: Array, actor: String, turn: int, context: Dictionary, exchange: bool) -> bool:
 	var following := not FOLLOW_STOP.follow_id(actions, actor).is_empty()
 	var words := _strip_tag(FACE_TAGS.parse(speech).speech)
-	var plan := WALK_RESOLVER.decision(request, words, proposed, following)
+	var plan := WALK_RESOLVER.decision(request, words, proposed, following, exchange)
 	if plan.is_empty(): return false
-	var context: Dictionary = actions.context(actor, _action_targets(actor))
-	if WALK_RESOLVER.mentions_goal(request + " " + words, proposed, context): return false
+	if not WALK_RESOLVER.player_leads(request) and WALK_RESOLVER.mentions_goal(request + " " + words, proposed, context): return false
 	if plan == "follow":
 		var executor: Node = actions.executors.get(actor)
 		if not is_instance_valid(executor) or not executor.movement.is_empty(): return false
@@ -137,7 +140,74 @@ func _on_group_reply(text: String, error: String, turn: int) -> void:
 			draft = ""
 		if not draft.is_empty() and _listener_available() and _group_turn_valid() and _reject_draft(draft, true):
 			return
+	if not error.is_empty() or turn != _turn_id or state != "thinking" or not group.active() or group.ambient \
+			or _proactive_turn or not _authored_active.is_empty() or not WALK_RESOLVER.player_leads(_player_text):
+		super(text, error, turn)
+		return
+	var handled := []
+	var previous := WALK_RESOLVER.on_check
+	var previous_group: Callable = group.resolve_player_walk
+	group.resolve_player_walk = _resolve_group_walk.bind(handled)
+	# The stock guard has no speaker parameter. Match only the actual decoded
+	# arrays for this exchange, including an existing follow with no new tag.
+	WALK_RESOLVER.on_check = func(_cue: String, _words: String, actions_for_beat: Array) -> bool:
+		return handled.any(func(item: Array): return is_same(item, actions_for_beat))
 	super(text, error, turn)
+	WALK_RESOLVER.on_check = previous
+	group.resolve_player_walk = previous_group
+
+
+func _resolve_group_walk(beats: Array, turn: int, contexts: Dictionary, handled: Array) -> void:
+	if turn != _turn_id or not group.active() or group.ambient: return
+	var invited := WALK_RESOLVER.invited(_player_text, group.members, characters)
+	var counts := {}
+	for beat: Dictionary in beats:
+		counts[beat.speaker_id] = int(counts.get(beat.speaker_id, 0)) + 1
+	for beat: Dictionary in beats:
+		var actor: String = beat.speaker_id
+		if beat.get("silent_travel", false): continue
+		if actor not in invited or beat.listener_id != "player":
+			# A bystander's "yes" isn't acceptance of another pony's invitation.
+			handled.append(beat.actions)
+			continue
+		if counts[actor] != 1: continue
+		if _plan_walk(_player_text, beat.speech, beat.actions, actor, turn, contexts[actor], true):
+			handled.append(beat.actions)
+	# A silent destination-only companion line is valid only while an actual
+	# speaker still takes that trip. Never manufacture consent from silence.
+	var destinations := []
+	for beat: Dictionary in beats:
+		if not beat.get("silent_travel", false):
+			for action: Dictionary in beat.actions:
+				if action.type == "go_to": destinations.append(action.location_id)
+	for i in range(beats.size() - 1, -1, -1):
+		var beat: Dictionary = beats[i]
+		if beat.get("silent_travel", false) and beat.actions.size() == 1 and beat.actions[0].type == "go_to" \
+				and beat.actions[0].location_id not in destinations:
+			beats.remove_at(i)
+
+
+func _next_group_beat() -> void:
+	_remove_inferred_followers()
+	super()
+
+
+func _remove_inferred_followers() -> void:
+	# The bundled group helper can add silent followers after decoding. Leave
+	# model-authored lines intact. Suppress only its inferred joins on this walk.
+	if group.active() and group.cursor == 0 and not group.ambient and group.resolve_player_walk.is_valid():
+		for i in range(group.beats.size() - 1, -1, -1):
+			var beat: Dictionary = group.beats[i]
+			if not beat.get("silent_travel", false) or beat.actions.size() != 1: continue
+			var action: Dictionary = beat.actions[0]
+			if action.type == "follow" and action.id == "t%d-together-%s" % [_turn_id, beat.speaker_id]:
+				group.beats.remove_at(i)
+				# The compatibility pack also queues a chat on arrival for this pair.
+				var arrivals: Variant = _group_turns.get("_arrivals")
+				if arrivals is Array:
+					for j in range(arrivals.size() - 1, -1, -1):
+						if arrivals[j].leader == action.target_id and arrivals[j].follower == beat.speaker_id:
+							arrivals.remove_at(j)
 
 ## Decode once, before the stock director can write notes or stage any actions.
 func _reject_draft(text: String, exchange: bool) -> bool:

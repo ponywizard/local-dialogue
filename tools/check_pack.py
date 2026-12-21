@@ -28,9 +28,9 @@ def check(engine, pack, mode):
         (user / "ai_config.json").write_text('{"ai_usage":"off"}')
         # An in-place upgrade may otherwise import old names even in an empty profile.
         (user / "names.json").write_text(json.dumps(NAMES if mode == "on" else {}))
-        shutil.copyfile(pack, mods / "local_dialogue.pck")
+        shutil.copyfile(pack, mods / "00_local_dialogue.pck")
         if mode == "off":
-            (mods / "mods.cfg").write_text('[mods]\ndisabled=PackedStringArray("local_dialogue.pck")\n')
+            (mods / "mods.cfg").write_text('[mods]\ndisabled=PackedStringArray("00_local_dialogue.pck")\n')
         env = {k: v for k, v in os.environ.items() if not k.startswith(("EQ_", "EQUESTRIA_"))}
         env.update(XDG_DATA_HOME=folder, XDG_CACHE_HOME=folder + "/cache", XDG_CONFIG_HOME=folder + "/config")
         run = subprocess.run(
@@ -46,7 +46,7 @@ def check(engine, pack, mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", type=Path, required=True, help="Installed 0.4.0.1 Linux executable")
-    parser.add_argument("--pack", type=Path, default=ROOT / "dist/local_dialogue.pck")
+    parser.add_argument("--pack", type=Path, default=ROOT / "dist/00_local_dialogue.pck")
     args = parser.parse_args()
     for mode in ("default", "on", "off"):
         check(args.godot.resolve(), args.pack.resolve(), mode)

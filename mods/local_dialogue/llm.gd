@@ -1,5 +1,6 @@
 extends "res://world/ai/llm_client.gd"
 
+const TRAVEL_PROMPTS := preload("res://mods/local_dialogue/travel_prompts.gd")
 const GROUP_CUE_PREFIX := "Respond to the player's latest words: "
 
 ## The stock director sends initial replies, revisions and output-length repairs
@@ -55,4 +56,4 @@ func build_request(system: String, messages: Array, limits: Dictionary = {}) -> 
 			and limits.has("output_tokens") and int(limits.get("reasoning_room", 0)) > 0:
 		limits = limits.duplicate()
 		limits.erase("reasoning_room")
-	return super(system, messages, limits)
+	return super(TRAVEL_PROMPTS.revise(system), messages, limits)

@@ -25,7 +25,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game-source", type=Path, required=True)
     parser.add_argument("--godot", default="godot", help="0.4.0.1 Linux release engine or official Godot 4.5.2")
-    parser.add_argument("--out", type=Path, default=ROOT / "dist/local_dialogue.pck")
+    parser.add_argument("--out", type=Path, default=ROOT / "dist/00_local_dialogue.pck")
     args = parser.parse_args()
 
     game = args.game_source.resolve()

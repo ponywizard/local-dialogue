@@ -3,7 +3,7 @@ extends RefCounted
 const STOP := preload("res://mods/local_dialogue/follow_stop.gd")
 const SCHEMA := preload("res://world/ai/pony_action_schema.gd")
 const PLACES := preload("res://world/navigation/place_directory.gd")
-static var solo: Callable
+static var on_check: Callable
 
 static var _quoted := RegEx.create_from_string(r"(?<!\w)'[^'\n]+'(?!\w)")
 static var _past := RegEx.create_from_string(r"\b(?:yesterday|earlier|remember|last (?:time|night)|(?:i|you|we|she|he|they) (?:said|asked|told|thought)|quote|the words|the phrase|pretend|imagine|what if|did you|why did|used to)\b")
@@ -21,18 +21,38 @@ static var _yes := RegEx.create_from_string(r"^(?:ok(?:ay)?|sure|yes|yeah|yep|al
 static var _safe_idiom := RegEx.create_from_string(r"\b(?:no (?:problem|worries)|not a problem|i can't wait|not just)\b")
 
 
-static func decision(request: String, speech: String, proposed: Array, following: bool) -> String:
+# A place answers where, not who guides the trip. An offer to escort the
+# pony home counts. A joint destination on its own does not.
+static var _player_leads := RegEx.create_from_string(r"\b(?:follow me|(?:try|mind|keep) following me|(?:i'll|i will|i can|let me|(?:may|can|could|shall|should) i|(?:would|do) you (?:like|want) (?:for )?me to) (?:lead(?: the way)?|take the lead|(?:walk|escort|guide|take) (?:you|ya) (?:back )?(?:home|to))|i know the way)\b")
+static var _independent := RegEx.create_from_string(r"\b(?:without (?:me|you)|on (?:my|your) own|by myself|go ahead|i(?:'ll| will| am|'m) (?:just )?(?:wait|stay|sit|lead|go ahead)|meet you (?:there|at)|you follow me|follow my|let me lead|i know the way)\b")
+static var _escort_question := RegEx.create_from_string(r"\b(?:would|do) you mind if i (lead|walk|guide|escort|take)\b")
+
+static func invitation(request: String) -> String:
 	var cue := _quoted.sub(STOP.plain(request), "", true).strip_edges()
+	return _escort_question.sub(cue, "can i $1", true)
+
+
+static func player_leads(request: String) -> bool:
+	var cue := invitation(request)
+	if not _player_leads.search(cue) or _past.search(cue) or _negative.search(cue): return false
+	if _question.search(cue) or _lead_request.search(_player_leads.sub(cue, "", true)) or STOP.requested(cue): return false
+	# Stating knowledge alone outside a travel request is ambiguous.
+	return not ("i know the way" in cue and not _direct.search(cue) and not _destination.search(cue) and not _shared.search(cue))
+
+
+static func decision(request: String, speech: String, proposed: Array, following: bool, addressed_group := false) -> String:
+	var cue := invitation(request)
 	var answer := _quoted.sub(STOP.plain(speech), "", true).strip_edges()
-	if cue.is_empty() or answer.is_empty() or _past.search(cue) or _lead_request.search(cue): return ""
-	if STOP.requested(cue) or STOP.addresses_group(cue) or _question.search(cue): return ""
-	var direct := _direct.search(cue) != null
+	if cue.is_empty() or answer.is_empty() or _past.search(cue) or _lead_request.search(_player_leads.sub(cue, "", true)): return ""
+	if STOP.requested(cue) or (not addressed_group and STOP.addresses_group(cue)) or _question.search(cue): return ""
+	var guided := player_leads(cue)
+	if addressed_group and not guided: return ""
+	var direct := guided or _direct.search(cue) != null
 	var shared := _shared.search(cue) != null
 	var explore := following and _explore.search(cue) != null
 	if not (direct or shared or explore): return ""
-	var invitation := cue.replace("do you mind if i walk you", "can i walk you")
-	if _negative.search(invitation) or _past.search(answer) or "?" in answer: return ""
-	if _negative.search(_safe_idiom.sub(answer, "", true)) or _decline.search(answer) or STOP.promises(answer): return ""
+	if _negative.search(cue) or _past.search(answer) or "?" in answer: return ""
+	if _negative.search(_safe_idiom.sub(answer, "", true)) or _decline.search(answer) or _independent.search(answer) or STOP.promises(answer): return ""
 	var promise := _promise.search(answer) != null
 	var agreed := promise or _yes.search(answer) != null
 	var movement := ""
@@ -41,7 +61,11 @@ static func decision(request: String, speech: String, proposed: Array, following
 		if movement != "" or action.type not in ["go_to", "lead", "stand"]: return ""
 		if action.type == "lead" and action.get("target_id") != "player": return ""
 		movement = action.type
-	# A mapped trip, an explicit destination change or an independent plan wins.
+	# The stock decoder can promote even a correct follow to lead when it
+	# recognizes a place. Restore the role after decoding, before dispatch.
+	if guided and agreed:
+		return "keep" if following else "follow"
+	# For a general invitation a mapped trip still wins.
 	# A promise to walk beside the player can name a direction in ordinary speech.
 	if movement in ["go_to", "lead"]:
 		if _destination.search(cue) or _destination.search(answer): return ""
@@ -82,3 +106,20 @@ static func apply(plan: String, proposed: Array, turn: int, context: Dictionary)
 	# revalidates at speech start, including encounter and target restrictions.
 	proposed.assign(next)
 	return true
+
+
+## A name in the destination or objective ("find Twilight") does not invite
+## that pony. Resolve the address before the invitation, or a short vocative
+## immediately after "follow me". The primary is the default listener.
+static func invited(request: String, members: Array, characters: Dictionary) -> Array:
+	var cue := invitation(request)
+	var verb := _player_leads.search(cue)
+	if verb == null or members.is_empty(): return []
+	var address := cue.left(verb.get_start())
+	var tail := cue.substr(verb.get_end()).strip_edges().trim_prefix(",").strip_edges()
+	if verb.get_string() == "follow me":
+		var stop := RegEx.create_from_string(r"[.!?;]|\b(?:to|and (?:go|find|look|let|we)|toward|for|over|back|into|past)\b").search(tail)
+		address += " " + (tail.left(stop.get_start()) if stop != null else tail)
+	if STOP.addresses_group(address): return members
+	var named := STOP._named(address, members, characters)
+	return named if not named.is_empty() else [members[0]]
