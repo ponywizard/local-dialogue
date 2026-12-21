@@ -30,6 +30,7 @@ func run() -> void:
 	check_routes(d)
 	check_travel_prompts(d)
 	check_threads()
+	check_diaries()
 	check_legacy(d)
 	if enabled:
 		check_cards(d)
@@ -589,3 +590,92 @@ func _fail(_why: String) -> void: attempts += 1
 			check(d._group_turns._arrivals.is_empty(), "no invented arrival")
 		check(not d.group.resolve_player_walk.is_valid() and not d.WALK_RESOLVER.on_check.is_valid(), "group callbacks cleared")
 	d.free()
+
+
+var diary_seconds := 0.0
+
+func diary_reply(ponies: Array) -> String:
+	var reply := ""
+	for pony in ponies: reply += "PONY %s\nAnon: Friend.\nFuture hooks: None.\n" % pony
+	return reply
+
+
+func check_diaries() -> void:
+	var world: Node = load("res://world/ai/world_context.gd").new()
+	root.add_child(world)
+	check(world.open_world("fixture", "user://diary-tests"), "world opens diary")
+	var mem: RefCounted = world.story
+	var db: RefCounted = mem.store
+	check(mem.has_method("_diary_session") == enabled, "active world diary extension")
+	if not enabled or not mem.has_method("_diary_session"):
+		world.free()
+		return
+	check(db.get("diary_revision") == 0, "journal rollback guard")
+	mem.summary_clock = func(): return diary_seconds
+	var names := ["a","b","c","d","e","f","g","h","i","j","k","player"]
+	db.add_line(1,1,"","brain","a","","private",["a"])
+	db.add_line(1,2,"","intention","a","","unconfirmed",["a"])
+	var shared: int = db.add_line(1,3,"","say","player","a","Shared news",names)
+	db.add_line(1,4,"","say","a","player","Only Alpha",["a"])
+	var last: int = db.add_line(1,5,"","say","k","player","Only Kilo",["k"])
+	check(not mem.needs_summary() and mem.needs_summary(1), "normal trigger")
+	var first: Dictionary = mem.summary_request()
+	check(first.ponies == names.slice(0,8) and first.output_tokens == 2760, "crowd split within output cap")
+	check("Shared news" in first.user and "Only Alpha" in first.user and "Only Kilo" not in first.user, "only relevant events")
+	check("private" not in first.user and "unconfirmed" not in first.user and "[Known to: A, B, C, D, E, F, G, H, I, J, K, Anon]" in first.user, "witness labels and filtering")
+	mem.summarizing = true
+	check(not mem.needs_summary(1), "one in flight")
+	check(mem.finish_summary(diary_reply(first.ponies), "", first) == 8, "eight complete blocks")
+	check(mem._covered() == shared - 1 and db.summary("pony:a").through == last and db.summary("pony:i").through == 0, "no skipped witness")
+	check(not mem.needs_summary(1), "success cooldown")
+	diary_seconds += 46
+	check(mem.needs_summary(1), "pending crowd")
+	var second: Dictionary = mem.summary_request()
+	check(second.ponies == ["i","j","k"] and "Only Kilo" in second.user and "Only Alpha" not in second.user, "remaining audience")
+	check(mem.finish_summary(diary_reply(["i","j"]), "", second) == 2, "partial success")
+	check(mem._covered() == shared-1 and db.summary("pony:k").through == 0, "clean reply with missing pony")
+	var third: Dictionary = mem.summary_request()
+	check(third.ponies == ["k"] and "Shared news" in third.user, "remaining pony retries")
+	check(mem.finish_summary("PONY k\nA short entry.", "", third) == 1, "complete last block without standard footer")
+	check(mem._covered() == last and db.summary("pony:k").text == "A short entry.", "prefix caught up, no delimiter stored")
+	check(mem.finish_summary("PONY k\nLate", "", third) == 0 and db.summary("pony:k").text == "A short entry.", "duplicate ignored")
+	db.add_line(1,6,"","say","a","b","Later",["a","b"])
+	var cut: Dictionary = mem.summary_request()
+	check(mem.finish_summary(diary_reply(["a"]) + "PONY b\nUnfinished", "limit", cut) == 1, "cutoff keeps complete block")
+	check(mem._covered() == last and mem._summary_shrink == 1 and db.summary("pony:b").through == last, "cutoff leaves unfinished pony")
+	var retry: Dictionary = mem.summary_request()
+	check(retry.ponies == ["b"], "skip completed pony")
+	check(mem.finish_summary("", "failed", retry) == 0 and mem._summary_shrink == 2, "stock backoff")
+	diary_seconds += 119
+	check(not mem.needs_summary(1), "failure cooldown")
+	diary_seconds += 2
+	check(mem.needs_summary(1), "retry after backoff")
+	var stale: Dictionary = mem.summary_request()
+	db.rollback(last)
+	db.add_line(1,7,"","say","b","player","New history",["b"])
+	check(mem.finish_summary(diary_reply(["b"]), "", stale) == 0 and mem._covered() == 0 and db.summary("pony:b").through == last, "reject reply after id reuse")
+	check(mem.needs_summary(1), "new branch ready")
+	var fresh: Dictionary = mem.summary_request()
+	check("New history" in fresh.user and "Later" not in fresh.user, "re-read replaced line")
+	check(mem.open(db.path) and mem.finish_summary(diary_reply(["b"]), "", fresh) == 0, "reject callback after reopening same path")
+	db.rollback(0)
+	check(mem._covered() == 0 and db.summary("pony:a").through == 0, "rollback past per-pony progress")
+	for i in mem.DIARY_PAGE: db.add_line(1,0,"","intention","a","","ignore",["a"])
+	var next: int = db.add_line(2,0,"","say","player","a","next page",["a"])
+	check(not mem.needs_summary(1) and mem.needs_summary(1), "poll resumes on next page")
+	check(mem.summary_request().is_empty() and mem._covered() == next-1, "settle noise only")
+	var pending: Dictionary = mem.summary_request()
+	check(pending.ponies == ["a"] and "next page" in pending.user, "no skipped story")
+	db._run("CREATE TEMP TRIGGER ignore_one BEFORE INSERT ON summary WHEN NEW.key = 'pony:a' BEGIN SELECT RAISE(IGNORE); END;")
+	check(mem.finish_summary(diary_reply(["a"]), "", pending) == 0 and mem._covered() == next-1, "failed write rolls back global progress")
+	db._run("DROP TRIGGER ignore_one;")
+	db.rollback(0)
+	# A full-size group can be followed by a different one. A character
+	# cutoff must still leave the next event for a subsequent request.
+	db.add_line(1,1,"","say","player","a","A".repeat(1250),["a"])
+	db.add_line(1,2,"","say","player","b","B".repeat(1250),["b"])
+	var small: Dictionary = mem.summary_request(1500)
+	check(small.ponies == ["a"] and "BBBB" not in small.user, "character budget")
+	check(mem.finish_summary(diary_reply(["a"]), "", small) == 1 and mem.summary_request().ponies == ["b"], "next event stays pending")
+	db.close()
+	world.free()
