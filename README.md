@@ -1,6 +1,6 @@
 # Local Dialogue
 
-The **0.4.1 local candidate** targets Home Equestria **0.4.0.1-maredev** on Linux. It works with the configured cloud or local dialogue model and speech providers. Version 0.3.0 was built for earlier game releases.
+The **0.4.2 local candidate** targets Home Equestria **0.4.0.1-maredev** on Linux. It works with the configured cloud or local dialogue model and speech providers. Version 0.3.0 was built for earlier game releases.
 
 **[Latest published release](https://github.com/ponywizard/local-dialogue/releases/latest/download/local_dialogue.pck)** · [Release notes](https://github.com/ponywizard/local-dialogue/releases)
 
@@ -18,6 +18,7 @@ For the private paired llama.cpp relay, the OpenAI-compatible connection must us
 
 ## What changes in play
 
+- **Older dialogue models.** Group replies can use pre-0.4 speaker IDs for ponies already in the conversation. The old forest rescue and letter tags also work when the game makes those actions available. The mod leaves spoken names, travel destinations and your name settings alone.
 - **Following on solo walks.** When you ask a pony to follow and she agrees, the mod can supply a missing follow action locally. An invitation like “Let's walk over there” also works if she says she'll walk beside or behind you. If she's already following, talking about exploring together can keep an unrelated trip to the market from taking over. These cases need no extra model request.
 - **Who leads matters.** Try asking her to lead you to Hayburger, waiting for arrival and then asking her to follow you. A named trip should still work. The check looks for English cues and skips refusals, questions in the reply, group turns and conflicting actions. It won't start a new follow while another movement owns the pony. The game still checks the target when speech begins and handles navigation. A console entry for a proposed follow records the decision only. If a walk fails, check acceptance and movement separately.
 - **Lean v2 character cards.** Sixteen characters have shorter descriptions of how they speak. Big McIntosh gets a slow country drawl, Luna gets a formal cadence, and Zecora gets short rhyming couplets. The cards keep each character's relevant household and first-meeting details. [Full cast list for this update](releases/v0.3.0.md)

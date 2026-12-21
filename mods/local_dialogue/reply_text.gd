@@ -1,6 +1,14 @@
 extends RefCounted
 
 const STOCK := preload("res://world/ai/speech_controls.gd")
+const IDS := preload("res://world/names/id_alias.gd")
+# Build these at runtime. The game modernizes literal old IDs in mod source on load.
+static var _old_speakers := IDS.pony_ids()
+static var _old_commands := {
+	IDS.legacy_id("teleport_to_horseville"): "teleport_to_horseville",
+	IDS.legacy_id("letter_to_celeste"): "send_letter",
+	IDS.legacy_id("send_letter_to_celeste"): "send_letter",
+}
 const FENCE := "```"
 const FIELD := r"(?:(?:WANT|DONE)(?:[ \t]+[A-Za-z0-9_]+){0,2}|ELSEWHERE|NEXT)[ \t]*:"
 const TAGS := r"(?:\[[^\[\]\r\n]*\][ \t]*)*"
@@ -16,7 +24,7 @@ static var _wrapper := RegEx.create_from_string(r"(?i)</?text>|</?\|/?text\|>")
 static var _html_break := RegEx.create_from_string(r"(?i)[ \t]*(?:<\s*/?\s*br(?:\s+[^<>\r\n]*)?\s*/?\s*>[ \t]*)+")
 # Speaker labels and private fields have meaning at the beginning of a line.
 static var _private_start := RegEx.create_from_string("^" + SPEAKER + TAGS + "(?:" + FIELD + "|" + PIPE_FIELD + r"|(?i:friendship|romance)[ \t]*[:=]?[ \t]*[+-]\d)")
-static var _speaker_start := RegEx.create_from_string(r"^(?:- *)?" + TAGS + r"\*{0,2}([A-Za-z][A-Za-z0-9_' -]*)\*{0,2}[ \t]*:")
+static var _speaker_start := RegEx.create_from_string(r"^[ \t]*(?:- *)?" + TAGS + r"\*{0,2}([A-Za-z][A-Za-z0-9_' -]*)\*{0,2}[ \t]*:")
 static var _inline := RegEx.create_from_string(r"\[[^\]\r\n]*\](*SKIP)(*F)|(?<=[.!?])[ \t]*(?=" + TAGS + FIELD + r")|(?<=\S)[ \t]*(?=" + PIPE_FIELD + ")")
 static var _line := RegEx.create_from_string("(?m)^[ \t]*" + SPEAKER + TAGS + "(?:" + FIELD + "|" + PIPE_FIELD + r")[^\n]*(?:\n|$)")
 static var _bare_feeling := RegEx.create_from_string(r"(?mi)^[ \t]*(?:friendship|romance)[ \t]*[:=]?[ \t]*[+-][0-9]+(?:\.[0-9]+)?[ \t]*(?=\[|\r?$)")
@@ -75,9 +83,42 @@ static func _strip_html_breaks(text: String, speakers: Array) -> String:
 		var at_break := out.is_empty() or out.ends_with("\n") or out.ends_with("\r") or tail.is_empty() or tail[0] in ["\n", "\r", ".", "!", "?", ",", ";", ":"]
 		if not at_break:
 			var label := _speaker_start.search(tail) if not speakers.is_empty() else null
-			var new_beat := label != null and label.get_string(1).strip_edges().to_lower().replace(" ", "_") in speakers
+			var new_beat := label != null and not _speaker_label(label, speakers).is_empty()
 			out += "\n" if new_beat or _private_start.search(tail) != null else " "
 		cursor = span.get_end()
+	return out + text.substr(cursor) if cursor > 0 else text
+
+# Only accept a previous ID for a participant in this exchange. A current
+# speaker always wins, even when a mod reuses an older character's ID.
+static func _speaker_label(label: RegExMatch, speakers: Array) -> String:
+	var id := label.get_string(1).strip_edges().to_lower().replace(" ", "_")
+	if id in speakers: return label.get_string(1)
+	var current := str(_old_speakers.get(id, ""))
+	return current if current in speakers else ""
+
+static func speaker_lines(text: String, speakers: Array) -> String:
+	if speakers.is_empty() or not ":" in text: return text
+	var lines := text.split("\n")
+	for i in lines.size():
+		var label := _speaker_start.search(lines[i])
+		if label == null: continue
+		var id := _speaker_label(label, speakers)
+		if id.is_empty() or id == label.get_string(1): continue
+		lines[i] = lines[i].left(label.get_start(1)) + id + lines[i].substr(label.get_end(1))
+	return "\n".join(lines)
+
+## Only plain-text dialogue passes here, after private notes are removed.
+## Leave targets, malformed tags and capability checks to the game.
+static func dialogue(text: String, speakers: Array) -> String:
+	text = speaker_lines(public_normalized(text), speakers)
+	var out := ""
+	var cursor := 0
+	for span: Dictionary in STOCK.spans(text):
+		if not span.complete: continue
+		var key := str(span.tag).trim_prefix("[").trim_suffix("]").strip_edges().to_lower()
+		if not _old_commands.has(key): continue
+		out += text.substr(cursor, span.start - cursor) + "[" + str(_old_commands[key]) + "]"
+		cursor = span.end
 	return out + text.substr(cursor) if cursor > 0 else text
 
 static func public_text(text: String, speakers: Array = []) -> String:

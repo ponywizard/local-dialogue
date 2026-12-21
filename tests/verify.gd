@@ -27,6 +27,7 @@ func run() -> void:
 	check(not d.INTENT.missing("Follow me.", "Sure!", []).is_empty(), "unscoped stock travel guard")
 	check_budgets(d, api)
 	check_routes(d)
+	check_legacy(d)
 	if enabled:
 		check_cards(d)
 		check_text(d)
@@ -140,6 +141,56 @@ func check_text(d: Node) -> void:
 	check(d.tag_request("Don't wait for me.").is_empty(), "negated wait")
 
 
+func check_legacy(d: Node) -> void:
+	var names: Script = load("res://world/names/names.gd")
+	var restored := "--on" in OS.get_cmdline_user_args()
+	check(names.display_name("purple_smart") == ("Twilight Sparkle" if restored else "Purple Smart"), "name fixture")
+	var old_ids := {
+		"applejack":"applesack", "twilight_sparkle":"purple_smart", "celestia":"celeste",
+		"rainbow_dash":"blue_fast", "fluttershy":"flustershy", "rarity":"charity",
+		"pinkie_pie":"ponka_po", "sweetie_belle":"squeaky_belle",
+		"scootaloo":"skataloo", "cheerilee":"teacherlee",
+	}
+	var ctx := {"capabilities":["look_at","send_letter","teleport_to_horseville"],"targets":{"player":true}}
+	for old: String in old_ids:
+		var current: String = old_ids[old]
+		d.group.members.assign([current,"maud_pie"])
+		var contexts := {current:ctx, "maud_pie":ctx}
+		var raw := old + ": Twilight Sparkle said hello. [look_at: player]\nmaud_pie: Hi. [to: " + old + "]"
+		var visible: String = d.take_story_notes(names.reply_text(raw), true)
+		var beats: Array = d.group.decode(visible, 1, contexts, true).get("beats", [])
+		check(beats.size() == (2 if enabled else 1) and beats[-1].listener_id == current, old + " mixed group")
+		if enabled:
+			check(beats.size() == 2 and beats[0].speaker_id == current and beats[0].speech == "Twilight Sparkle said hello." and beats[0].actions[0].type == "look_at", old + " speech and action")
+	var aliases := {"teleport_to_ponyville":"teleport_to_horseville", "letter_to_celestia":"send_letter", "send_letter_to_celestia":"send_letter"}
+	for old: String in aliases:
+		var line: String = d.take_story_notes("Ready. [" + old + "]", false)
+		var parsed: Dictionary = d.ACTION_SCHEMA.decode_tags(line, "spike", 1, ctx)
+		check(parsed.actions.size() == (1 if enabled else 0) and (not enabled or parsed.actions[0].type == aliases[old]), old + " action")
+		check(d.ACTION_SCHEMA.decode_tags(line, "spike", 1, {}).actions.is_empty(), old + " unavailable")
+	if enabled:
+		d.group.members.assign(["purple_smart","charity"])
+		var raw := "twilight_sparkle: Hello.<br>RARITY: Hi! [letter_to_celestia]"
+		var visible: String = d.take_story_notes(raw, true)
+		check(visible == "purple_smart: Hello.\ncharity: Hi! [send_letter]", "two old speakers across HTML break")
+		check(d.REPLY.dialogue(d.REPLY.normalized(raw, d.group.members), d.group.members) == visible, "preview and accepted reply match")
+		var cut := "twilight_sparkle: Hi.\nrarity: Hello.\nmaud_pie: Unfinished"
+		check(d.GROUP_TURNS.complete_lines(d.REPLY.speaker_lines(cut, d.group.members), d.group.members) == "purple_smart: Hi.\ncharity: Hello.", "cut-off group speaker count")
+		var market: String = names.reply_text("Here. [lead: player, landmark:ponyville_market]")
+		check(d.take_story_notes(market, false) == "Here. [lead: player, landmark:horseville_market]", "stock destination remapping")
+		check(d.take_story_notes("applejack: Hello.", true) == "applejack: Hello.", "absent speaker")
+		check(d.take_story_notes("rarity: a word.", false) == "rarity: a word.", "solo label unchanged")
+		check(d.take_story_notes("charity: Say rarity: hello.", true) == "charity: Say rarity: hello.", "embedded name")
+		check(d.take_story_notes("Hi. [teleport_to_ponyville: here] [letter_to_celestia_extra] [thought: letter_to_celestia]", false) == "Hi. [teleport_to_ponyville: here] [letter_to_celestia_extra] [thought: letter_to_celestia]", "other tags unchanged")
+		check(d.take_story_notes("Hello. <brain>rarity: [letter_to_celestia]</brain>", true) == "Hello.", "private note isolated")
+		check(d.take_story_notes("Hi. [send_letter] [teleport_to_horseville]", false) == "Hi. [send_letter] [teleport_to_horseville]", "native commands")
+		var doc := {"beats":[{"speaker_id":"rarity","speech":"[letter_to_celestia]"}]}
+		check(JSON.parse_string(d.take_story_notes(JSON.stringify(doc), true)) == doc, "legacy JSON remains subject to stock validation")
+		d.group.members.assign(["rarity","charity"])
+		check(d.take_story_notes("rarity: Hello.", true) == "rarity: Hello.", "exact participant wins")
+	d.group.clear()
+
+
 class Actions extends Node:
 	var executors := {}
 	func context(_id: String, _targets: Dictionary) -> Dictionary:
@@ -183,6 +234,10 @@ func _fail(_why: String) -> void: rejected += 1
 	d._turn_id += 1
 	d.group.members.assign(["maud_pie","minuette"])
 	check(d._reject_draft("maud_pie: " + d._player_text + "\nminuette: Good.", true) and d.attempts == 2, "group echo")
+	d._turn_id += 1
+	d.characters.charity = {"history":[], "spoken":[], "profile":{"name":"Charity"}}
+	d.group.members.assign(["charity","minuette"])
+	check(d._reject_draft("rarity: " + d._player_text + "\nminuette: Good.", true) and d.attempts == 3, "old speaker reaches echo check")
 	d._turn_id += 1
 	d._player_text = "Please wait here."
 	var actor := Executor.new()

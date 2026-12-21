@@ -78,8 +78,9 @@ func _strip_tag(text: String) -> String:
 func take_story_notes(text: String, group_reply: bool) -> String:
 	if text.length() > (16000 if group_reply else 8192): return text
 	if REPLY.is_envelope(text): return REPLY.clean_envelope(text)
-	var normalized := REPLY.normalized(text, group.members if group_reply else [])
-	var visible := REPLY.public_normalized(normalized)
+	var speakers: Array = group.members if group_reply else []
+	var normalized := REPLY.normalized(text, speakers)
+	var visible := REPLY.dialogue(normalized, speakers)
 	var note := _journal_block.search(normalized)
 	if note != null: visible += "\n" + note.get_string()
 	return super(visible, group_reply)
@@ -123,6 +124,10 @@ func _resolve_walk(request: String, speech: String, proposed: Array, actor: Stri
 
 
 func _on_group_reply(text: String, error: String, turn: int) -> void:
+	# Stock counts speaker IDs before take_story_notes when salvaging cut-off lines.
+	if error == LLM.OUTPUT_LIMIT_ERROR and text.length() <= 16000 and not REPLY.is_envelope(text) \
+			and CONTROLS.without_private_notes(text) == text.strip_edges():
+		text = REPLY.speaker_lines(text, group.members)
 	if state == "thinking" and turn == _turn_id and group.active() and not group.ambient and not _player_text.is_empty():
 		var draft := text
 		if error == LLM.OUTPUT_LIMIT_ERROR:
@@ -138,7 +143,8 @@ func _on_group_reply(text: String, error: String, turn: int) -> void:
 func _reject_draft(text: String, exchange: bool) -> bool:
 	if text.is_empty() or text.length() > (16000 if exchange else 8192): return false
 	var envelope := REPLY.is_envelope(text)
-	var visible := REPLY.clean_envelope(text) if envelope else REPLY.public_text(text, group.members if exchange else [])
+	var speakers: Array = group.members if exchange else []
+	var visible := REPLY.clean_envelope(text) if envelope else REPLY.dialogue(REPLY.normalized(text, speakers), speakers)
 	var check_echo := envelope or ECHO.could_overlap(visible, _player_text)
 	var members: Array = group.members if exchange else [_current]
 	var following := {}

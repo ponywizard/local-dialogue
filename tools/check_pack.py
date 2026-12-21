@@ -26,8 +26,8 @@ def check(engine, pack, mode):
         (user / "settings.cfg").write_text(
             "[setup]\ncompleted=true\n[debug]\nunlocked=true\n[updates]\ncheck=false\n")
         (user / "ai_config.json").write_text('{"ai_usage":"off"}')
-        if mode == "on":
-            (user / "names.json").write_text(json.dumps(NAMES))
+        # An in-place upgrade may otherwise import old names even in an empty profile.
+        (user / "names.json").write_text(json.dumps(NAMES if mode == "on" else {}))
         shutil.copyfile(pack, mods / "local_dialogue.pck")
         if mode == "off":
             (mods / "mods.cfg").write_text('[mods]\ndisabled=PackedStringArray("local_dialogue.pck")\n')
