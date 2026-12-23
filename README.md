@@ -1,12 +1,16 @@
 # Local Dialogue
 
-The **0.4.5 local candidate** targets Home Equestria **0.4.0.1-maredev** on Linux. It works with the configured cloud or local dialogue model and speech providers. Version 0.3.0 was built for earlier game releases.
+**Local Dialogue 0.4.5** targets Home Equestria **0.4.0.1-maredev** on Linux. It works with your configured cloud or local dialogue model and speech providers. For Home Equestria 0.3.2, 0.3.3.3 or 0.3.3.5, use [Local Dialogue 0.3.0](https://github.com/ponywizard/local-dialogue/releases/tag/v0.3.0).
 
-**[Latest published release](https://github.com/ponywizard/local-dialogue/releases/latest/download/local_dialogue.pck)** · [Release notes](https://github.com/ponywizard/local-dialogue/releases)
+**[Download Local Dialogue 0.4.5](https://github.com/ponywizard/local-dialogue/releases/download/v0.4.5/00_local_dialogue.pck)** · [SHA-256](releases/00_local_dialogue.pck.sha256) · [Changelog](CHANGELOG.md) · [Release notes](https://github.com/ponywizard/local-dialogue/releases)
 
 ## Install
 
-For the **local 0.4.5 build**, open **Settings → Mods → Open mods folder** in Home Equestria and close the game. Move any previous Local Dialogue pack outside the mods folder. Install one copy of `00_local_dialogue.pck` and restart. Keep the prefix so this build loads before Conversation Fixes. Otherwise the group conversation script can retain the original travel check and request a rewrite for a bystander's reply. Switch Local Dialogue off in Settings → Mods and restart to disable it.
+1. In Home Equestria, open **Settings → Mods → Open mods folder**, then close the game.
+2. Move any previous Local Dialogue pack out of the mods folder, including the old `local_dialogue.pck`.
+3. Copy **`00_local_dialogue.pck`** into the folder and restart. Keep the `00_` prefix so Local Dialogue loads before Conversation Fixes and group travel checks work correctly.
+
+To disable the mod, switch Local Dialogue off in **Settings → Mods** and restart.
 
 The mod extends the active conversation director, travel consistency check, group decoder, story store, dialogue client and TTS client cleanly without overwriting game files or save data, and remains compatible with bundled mods such as **Ponyville Overhaul** and **Board Games**.
 
@@ -45,6 +49,6 @@ python3 tools/check_pack.py --godot "$ENGINE"
 
 The checks run in disposable profiles with synthetic messages and adapted playtest cases, default and restored names, and the pack disabled. After installing, use Continue, then check solo and group replies, action repairs, captions and Breeze in the headset. Disabling Local Dialogue and restarting returns to the bundled behavior.
 
-The published release workflow and checksum still refer to 0.3.0. Update the builder revision, inputs, checksum and release notes together before publishing the next version.
+To reproduce the published checksum, build with the official Godot 4.5.2 Linux executable as `--godot`. Use the Home Equestria executable for the checks. Building with the game executable embeds a different engine identifier in the pack.
 
 Based on the dialogue system and character personas from [Home: Equestria](https://github.com/homedevanon/home-equestria). Mod maintained by [ponywizard](https://github.com/ponywizard).

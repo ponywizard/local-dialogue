@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: homedevanon/home-equestria
-          ref: 6a0d1150209234f1c02cae9bc665e6bb0242b02c # 0.3.2-maredev
+          ref: ae89f94f251f3879877b8b5a17b92fa6487280e7 # 0.4.0.1-maredev
           path: game-source
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -61,6 +61,9 @@ jobs:
             /tools/build/packs.gd
             /world/modding/mod_loader.gd
             /world/modding/bundled_mods.gd
+            /world/modding/scene_migrator.gd
+            /world/modding/legacy_layer.gd
+            /world/names/id_alias.gd
 
       - name: Get the tested Godot packing version
         if: steps.version.outputs.tag
@@ -72,12 +75,12 @@ jobs:
           unzip -q godot.zip
           chmod +x Godot_v4.5.2-stable_linux.x86_64
 
-      - name: Build the pack and verify its playtested checksum
+      - name: Build the pack and verify its release checksum
         if: steps.version.outputs.tag
         run: |
           set -euo pipefail
           python3 tools/build_pack.py --game-source game-source --godot "$RUNNER_TEMP/Godot_v4.5.2-stable_linux.x86_64"
-          (cd dist && sha256sum --check ../releases/local_dialogue.pck.sha256)
+          (cd dist && sha256sum --check ../releases/00_local_dialogue.pck.sha256)
 
       - name: Publish the pack and checksum
         if: steps.version.outputs.tag
@@ -90,14 +93,14 @@ jobs:
           test -s "releases/$RELEASE_TAG.md"
           if draft=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null); then
             gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published" \
-              --pattern local_dialogue.pck --pattern local_dialogue.pck.sha256
-            cmp dist/local_dialogue.pck "$RUNNER_TEMP/published/local_dialogue.pck"
-            cmp releases/local_dialogue.pck.sha256 "$RUNNER_TEMP/published/local_dialogue.pck.sha256"
+              --pattern 00_local_dialogue.pck --pattern 00_local_dialogue.pck.sha256
+            cmp dist/00_local_dialogue.pck "$RUNNER_TEMP/published/00_local_dialogue.pck"
+            cmp releases/00_local_dialogue.pck.sha256 "$RUNNER_TEMP/published/00_local_dialogue.pck.sha256"
             if [[ "$draft" == true ]]; then
               gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
             fi
             exit 0
           fi
-          gh release create "$RELEASE_TAG" dist/local_dialogue.pck releases/local_dialogue.pck.sha256 \
+          gh release create "$RELEASE_TAG" dist/00_local_dialogue.pck releases/00_local_dialogue.pck.sha256 \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "Local Dialogue ${RELEASE_TAG#v}" \
             --notes-file "releases/$RELEASE_TAG.md"
